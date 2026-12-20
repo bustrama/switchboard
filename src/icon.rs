@@ -1,5 +1,5 @@
-// The tray icon, drawn in code (no image assets): a dark badge with a patch cable bent into an "S"
-// (a switchboard, and a switch) in the state colour. A cut cable means the microphone is muted.
+// The tray icon, drawn in code (no image assets): a dark badge with a light patch cable bent into an "S"
+// (a switchboard, and a switch). A small dot shows the state; a cut cable means muted.
 
 pub const N: u32 = 64;
 
@@ -33,7 +33,9 @@ fn arc(px: f32, py: f32, cx: f32, cy: f32, r: f32, a0: f32, a1: f32) -> f32 {
 /// RGBA pixels, `N` x `N`.
 pub fn rgba(rgb: [u8; 3], muted: bool) -> Vec<u8> {
     let bg = [24.0f32, 27.0, 33.0];
-    let col = [rgb[0] as f32, rgb[1] as f32, rgb[2] as f32];
+    let col = [236.0f32, 238.0, 241.0];
+    let state = [rgb[0] as f32, rgb[1] as f32, rgb[2] as f32];
+    let edge = [74.0f32, 80.0, 91.0];
     let (r, w) = (9.0f32, 2.9f32);
     // The two ends of the S, where the plugs sit.
     let top = (32.0 + r * 20f32.to_radians().cos(), 22.0 - r * 20f32.to_radians().sin());
@@ -44,7 +46,10 @@ pub fn rgba(rgb: [u8; 3], muted: bool) -> Vec<u8> {
             let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
             let badge_d = round_box(px, py, 32.0, 31.0, 15.0);
             let badge = cov(badge_d);
-            let ring = cov(badge_d + 2.4) * 0.0 + (badge - cov(badge_d + 2.4)).max(0.0);
+            let ring = (badge - cov(badge_d + 2.0)).max(0.0);
+            let dd = (px - 49.0).hypot(py - 49.0);
+            let halo = cov(dd - 10.0);
+            let dot = cov(dd - 6.6);
 
             let mut cable = arc(px, py, 32.0, 22.0, r, 20.0, 270.0).min(arc(px, py, 32.0, 40.0, r, 200.0, 450.0)) - w;
             if muted {
@@ -62,9 +67,11 @@ pub fn rgba(rgb: [u8; 3], muted: bool) -> Vec<u8> {
             let mut rgbf = [0.0f32; 3];
             for k in 0..3 {
                 let mut v = bg[k];
-                v = v * (1.0 - ring) + col[k] * ring;
+                v = v * (1.0 - ring) + edge[k] * ring;
                 v = v * (1.0 - c) + col[k] * c;
-                v = v * (1.0 - p) + 245.0 * p;
+                v = v * (1.0 - p) + 255.0 * p;
+                v = v * (1.0 - halo) + bg[k] * halo;
+                v = v * (1.0 - dot) + state[k] * dot;
                 rgbf[k] = v;
             }
             out.extend_from_slice(&[rgbf[0] as u8, rgbf[1] as u8, rgbf[2] as u8, (badge * 255.0) as u8]);
