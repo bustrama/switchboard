@@ -2,7 +2,7 @@
 //! page. They are created when needed and destroyed when closed, so an idle Switchboard keeps no
 //! web engine alive.
 
-use std::sync::atomic::Ordering;
+use std::{sync::atomic::Ordering, time::Instant};
 
 use serde_json::{Value, json};
 use tao::{
@@ -47,8 +47,14 @@ pub struct Outcome {
 struct Pop {
     window: Window,
     webview: WebView,
-    sized: bool,
+    /// Last size the page asked for (logical pixels); lets a hidden popup be shown again at once.
+    size: Option<(f64, f64)>,
     anchor: Option<RECT>,
+    /// Should be on screen (set by `open`, cleared by `close`); `visible` is what actually is.
+    want: bool,
+    visible: bool,
+    hidden_at: Instant,
+    last_pushed: String,
 }
 
 pub struct Popups {
@@ -59,7 +65,7 @@ pub struct Popups {
     menu: Option<Pop>,
     settings: Option<Pop>,
     mixer: Option<Pop>,
-    mixer_at: std::time::Instant,
+    mixer_at: Instant,
     card_hover: bool,
 }
 
@@ -70,14 +76,31 @@ impl Popups {
             .unwrap_or_else(std::env::temp_dir)
             .join("Switchboard")
             .join("webview");
-        Self { proxy, cfg, ctx: WebContext::new(Some(dir)), card: None, menu: None, settings: None, mixer: None, mixer_at: std::time::Instant::now(), card_hover: false }
+        Self { proxy, cfg, ctx: WebContext::new(Some(dir)), card: None, menu: None, settings: None, mixer: None, mixer_at: Instant::now(), card_hover: false }
     }
 
+    fn vis(p: &Option<Pop>) -> bool {
+        p.as_ref().is_some_and(|p| p.visible)
+    }
     pub fn card_open(&self) -> bool {
-        self.card.is_some()
+        Self::vis(&self.card)
+    }
+    pub fn mixer_open(&self) -> bool {
+        Self::vis(&self.mixer)
+    }
+    /// A popup the user opened on purpose (menu, mixer, settings) is on screen.
+    pub fn deliberate_open(&self) -> bool {
+        Self::vis(&self.menu) || Self::vis(&self.mixer) || Self::vis(&self.settings)
     }
     pub fn card_hover(&self) -> bool {
         self.card_hover
+    }
+    /// Screen rectangle of the visible hover card.
+    pub fn card_rect(&self) -> Option<RECT> {
+        let p = self.card.as_ref().filter(|p| p.visible)?;
+        let pos = p.window.outer_position().ok()?;
+        let size = p.window.outer_size();
+        Some(RECT { left: pos.x, top: pos.y, right: pos.x + size.width as i32, bottom: pos.y + size.height as i32 })
     }
 
     fn slot(&mut self, kind: Kind) -> &mut Option<Pop> {
@@ -89,8 +112,29 @@ impl Popups {
         }
     }
 
-    fn open(&mut self, target: &EventLoopWindowTarget<UserEvent>, kind: Kind, anchor: Option<RECT>) {
+    /// Show a popup: reuse the hidden one if it exists (no flash, no web-engine start-up).
+    fn open(&mut self, target: &EventLoopWindowTarget<UserEvent>, kind: Kind, anchor: Option<RECT>, snap: &Snapshot, muted: bool) {
+        if kind == Kind::Card {
+            mutewatch::LEVEL_WANTED.store(true, Ordering::Relaxed);
+        }
         if self.slot(kind).is_some() {
+            let state = self.state_json(snap, muted);
+            let size = {
+                let p = self.slot(kind).as_mut().unwrap();
+                if p.visible {
+                    return;
+                }
+                p.want = true;
+                p.anchor = anchor;
+                p.size
+            };
+            self.push_to(kind, &state);
+            if kind == Kind::Mixer {
+                self.push_mixer(true);
+            }
+            if let Some((w, h)) = size {
+                self.place(kind, w, h);
+            }
             return;
         }
         let framed_popup = kind != Kind::Settings;
@@ -120,44 +164,50 @@ impl Popups {
             .build(&window);
         match wv {
             Ok(webview) => {
-                if kind == Kind::Card {
-                    mutewatch::LEVEL_WANTED.store(true, Ordering::Relaxed);
-                }
-                *self.slot(kind) = Some(Pop { window, webview, sized: false, anchor });
+                *self.slot(kind) = Some(Pop {
+                    window,
+                    webview,
+                    size: None,
+                    anchor,
+                    want: true,
+                    visible: false,
+                    hidden_at: Instant::now(),
+                    last_pushed: String::new(),
+                });
             }
             Err(e) => crate::log::line(format!("webview: {e}")),
         }
     }
 
-    pub fn open_card(&mut self, t: &EventLoopWindowTarget<UserEvent>, anchor: Option<RECT>, _s: &Snapshot, _m: bool) {
-        self.open(t, Kind::Card, anchor);
+    pub fn open_card(&mut self, t: &EventLoopWindowTarget<UserEvent>, anchor: Option<RECT>, s: &Snapshot, m: bool) {
+        self.open(t, Kind::Card, anchor, s, m);
     }
 
-    pub fn open_menu(&mut self, t: &EventLoopWindowTarget<UserEvent>, anchor: Option<RECT>, _s: &Snapshot, _m: bool) {
-        self.close(Kind::Menu);
-        self.open(t, Kind::Menu, anchor);
+    pub fn open_menu(&mut self, t: &EventLoopWindowTarget<UserEvent>, anchor: Option<RECT>, s: &Snapshot, m: bool) {
+        self.close(Kind::Card);
+        self.close(Kind::Mixer);
+        self.open(t, Kind::Menu, anchor, s, m);
     }
 
-    pub fn open_settings(&mut self, t: &EventLoopWindowTarget<UserEvent>, _s: &Snapshot, _m: bool) {
+    pub fn open_settings(&mut self, t: &EventLoopWindowTarget<UserEvent>, s: &Snapshot, m: bool) {
         self.close(Kind::Menu);
+        self.close(Kind::Mixer);
         if let Some(p) = &self.settings {
             p.window.set_focus();
             return;
         }
-        self.open(t, Kind::Settings, None);
+        self.open(t, Kind::Settings, None, s, m);
     }
 
-    pub fn mixer_open(&self) -> bool {
-        self.mixer.is_some()
-    }
-
-    pub fn open_mixer(&mut self, t: &EventLoopWindowTarget<UserEvent>, anchor: Option<RECT>) {
-        if self.mixer.is_some() {
+    /// Open the mixer, or close it if it is already open.
+    pub fn toggle_mixer(&mut self, t: &EventLoopWindowTarget<UserEvent>, anchor: Option<RECT>, s: &Snapshot, m: bool) {
+        if self.mixer_open() {
             self.close(Kind::Mixer);
             return;
         }
+        self.close(Kind::Card);
         self.close(Kind::Menu);
-        self.open(t, Kind::Mixer, anchor);
+        self.open(t, Kind::Mixer, anchor, s, m);
     }
 
     fn mixer_json(&self) -> Value {
@@ -167,22 +217,47 @@ impl Popups {
 
     /// Refresh the open mixer (throttled); `force` bypasses the throttle.
     pub fn push_mixer(&mut self, force: bool) {
-        if self.mixer.is_none() || (!force && self.mixer_at.elapsed().as_millis() < 450) {
+        if !self.mixer_open() && !(force && self.mixer.is_some()) {
             return;
         }
-        self.mixer_at = std::time::Instant::now();
+        if !force && self.mixer_at.elapsed().as_millis() < 450 {
+            return;
+        }
+        self.mixer_at = Instant::now();
         let apps = self.mixer_json();
         if let Some(p) = &self.mixer {
             let _ = p.webview.evaluate_script(&format!("window.setMixer&&window.setMixer({apps})"));
         }
     }
 
+    /// Hide a popup (the settings window is destroyed instead: it is rarely used).
     pub fn close(&mut self, kind: Kind) {
         if kind == Kind::Card {
             mutewatch::LEVEL_WANTED.store(false, Ordering::Relaxed);
             self.card_hover = false;
         }
-        *self.slot(kind) = None;
+        if kind == Kind::Settings {
+            *self.slot(kind) = None;
+            return;
+        }
+        if let Some(p) = self.slot(kind).as_mut() {
+            p.want = false;
+            if p.visible {
+                p.window.set_visible(false);
+                p.visible = false;
+            }
+            p.hidden_at = Instant::now();
+        }
+    }
+
+    /// Free the web engine of popups that have been hidden for a while.
+    pub fn reap(&mut self) {
+        for k in [Kind::Card, Kind::Menu, Kind::Mixer] {
+            let stale = self.slot(k).as_ref().is_some_and(|p| !p.visible && !p.want && p.hidden_at.elapsed().as_secs() > 180);
+            if stale {
+                *self.slot(k) = None;
+            }
+        }
     }
 
     pub fn close_window(&mut self, id: WindowId) {
@@ -193,10 +268,10 @@ impl Popups {
         }
     }
 
-    /// The tray menu is dismissed when it loses focus, like a normal menu.
+    /// The menu and the mixer are dismissed when they lose focus, like a normal menu.
     pub fn focus_lost(&mut self, id: WindowId) {
         for k in [Kind::Menu, Kind::Mixer] {
-            if self.slot(k).as_ref().is_some_and(|p| p.window.id() == id) {
+            if self.slot(k).as_ref().is_some_and(|p| p.visible && p.window.id() == id) {
                 self.close(k);
             }
         }
@@ -234,15 +309,15 @@ impl Popups {
         })
     }
 
-    fn push_to(&self, kind: Kind, state: &Value) {
-        let pop = match kind {
-            Kind::Card => &self.card,
-            Kind::Menu => &self.menu,
-            Kind::Settings => &self.settings,
-            Kind::Mixer => &self.mixer,
-        };
-        if let Some(p) = pop {
-            let _ = p.webview.evaluate_script(&format!("window.setState({state})"));
+    /// Send state to one popup, skipping the call when nothing changed since the last push.
+    fn push_to(&mut self, kind: Kind, state: &Value) {
+        let text = state.to_string();
+        if let Some(p) = self.slot(kind).as_mut() {
+            if p.last_pushed == text {
+                return;
+            }
+            let _ = p.webview.evaluate_script(&format!("window.setState({text})"));
+            p.last_pushed = text;
         }
     }
 
@@ -257,7 +332,7 @@ impl Popups {
     }
 
     pub fn push_level(&self) {
-        if let Some(p) = &self.card {
+        if let Some(p) = self.card.as_ref().filter(|p| p.visible) {
             let v = f32::from_bits(mutewatch::LEVEL.load(Ordering::Relaxed));
             let _ = p.webview.evaluate_script(&format!("window.setLevel&&window.setLevel({v})"));
         }
@@ -266,35 +341,32 @@ impl Popups {
     /// Size and place a popup once its page has reported how big it wants to be.
     fn place(&mut self, kind: Kind, w: f64, h: f64) {
         let Some(p) = self.slot(kind).as_mut() else { return };
+        p.size = Some((w, h));
+        if !p.want {
+            return; // sized while hidden: remembered, not shown
+        }
         p.window.set_inner_size(LogicalSize::new(w, h));
         let scale = p.window.scale_factor();
         let (pw, ph) = ((w * scale) as i32, (h * scale) as i32);
-        let pad = 0;
         let monitor = p.window.current_monitor().or_else(|| p.window.primary_monitor());
         let (mx, my, mw, mh) = monitor
             .map(|m| (m.position().x, m.position().y, m.size().width as i32, m.size().height as i32))
             .unwrap_or((0, 0, 1920, 1080));
         let (x, y) = match (kind, p.anchor) {
             (Kind::Settings, _) | (_, None) => (mx + (mw - pw) / 2, my + (mh - ph) / 2),
-            (_, Some(a)) => {
-                // Above the anchor, right edges aligned; the page's own padding is transparent.
-                let x = a.right - pw + pad;
-                let y = a.top - ph - (8.0 * scale) as i32;
-                (x, y)
-            }
+            (_, Some(a)) => (a.right - pw, a.top - ph - (8.0 * scale) as i32),
         };
         let x = x.clamp(mx, (mx + mw - pw).max(mx));
         let y = y.clamp(my, (my + mh - ph).max(my));
         p.window.set_outer_position(PhysicalPosition::new(x, y));
-        if !p.sized {
-            p.sized = true;
+        if !p.visible {
+            p.visible = true;
             p.window.set_visible(true);
             if kind != Kind::Card {
                 p.window.set_focus();
             }
         }
     }
-
     pub fn handle_ipc(
         &mut self,
         kind: Kind,
@@ -314,6 +386,9 @@ impl Popups {
         };
         match cmd {
             "ready" => {
+                if let Some(p) = self.slot(kind).as_mut() {
+                    p.last_pushed.clear(); // the page was not listening before now
+                }
                 let state = self.state_json(snap, muted);
                 self.push_to(kind, &state);
                 if kind == Kind::Mixer {

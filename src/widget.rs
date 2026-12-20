@@ -20,7 +20,7 @@ use windows::{
             Shell::{QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState},
             WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, FindWindowExW, FindWindowW, GetWindowRect, HWND_TOPMOST, IDC_ARROW,
-                LoadCursorW, RegisterClassW, RegisterWindowMessageW, SWP_NOACTIVATE, SWP_NOSIZE, SWP_SHOWWINDOW,
+                LoadCursorW, RegisterClassW, RegisterWindowMessageW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
                 SetWindowPos, ShowWindow, SW_HIDE, ULW_ALPHA, UpdateLayeredWindow, WM_LBUTTONUP,
                 WM_MOUSEMOVE, WM_RBUTTONUP, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
                 WS_EX_TOPMOST, WS_POPUP,
@@ -53,7 +53,9 @@ pub struct Widget {
     hwnd: HWND,
     last: Option<PillState>,
     size: (i32, i32),
+    pos: (i32, i32),
     shown: bool,
+    topmost_at: std::time::Instant,
 }
 
 // ---- tiny software rasteriser -------------------------------------------------------------
@@ -317,7 +319,7 @@ impl Widget {
             )
             .ok()?;
             let _ = TASKBAR_CREATED.set(RegisterWindowMessageW(w!("TaskbarCreated")));
-            Some(Self { hwnd, last: None, size: (0, 0), shown: false })
+            Some(Self { hwnd, last: None, size: (0, 0), pos: (i32::MIN, i32::MIN), shown: false, topmost_at: std::time::Instant::now() })
         }
     }
 
@@ -341,16 +343,26 @@ impl Widget {
             self.size = (w, h);
             self.present(&bgra, w, h, &tray);
             self.last = Some(state.clone());
+            self.shown = true;
+            self.topmost_at = std::time::Instant::now();
         } else {
-            // content unchanged: only follow the taskbar
+            // Unchanged content: touch the window only when it must move, or now and then to stay
+            // above the taskbar (which raises itself). No show/hide, so nothing flashes.
             let (x, y) = self.position(&tray);
-            unsafe {
-                let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            if (x, y) != self.pos {
+                self.pos = (x, y);
+                unsafe {
+                    let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+                }
+                self.topmost_at = std::time::Instant::now();
+            } else if self.topmost_at.elapsed().as_secs() >= 3 {
+                unsafe {
+                    let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                }
+                self.topmost_at = std::time::Instant::now();
             }
         }
-        self.shown = true;
     }
-
     fn position(&self, tray: &Tray) -> (i32, i32) {
         let gap = (8.0 * tray.dpi as f32 / 96.0) as i32;
         let x = tray.rect.left - self.size.0 - gap;
@@ -358,7 +370,7 @@ impl Widget {
         (x, y)
     }
 
-    fn present(&self, bgra: &[u8], w: i32, h: i32, tray: &Tray) {
+    fn present(&mut self, bgra: &[u8], w: i32, h: i32, tray: &Tray) {
         unsafe {
             let screen = GetDC(None);
             let dc = CreateCompatibleDC(Some(screen));
@@ -381,12 +393,14 @@ impl Widget {
                 }
                 let old = SelectObject(dc, HGDIOBJ(dib.0));
                 let (x, y) = self.position(tray);
+                self.pos = (x, y);
                 let pt = POINT { x, y };
                 let sz = SIZE { cx: w, cy: h };
                 let src = POINT { x: 0, y: 0 };
                 let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
                 let _ = UpdateLayeredWindow(self.hwnd, Some(screen), Some(&pt), Some(&sz), Some(dc), Some(&src), COLORREF(0), Some(&blend), ULW_ALPHA);
-                let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                let flags = if self.shown { SWP_NOSIZE | SWP_NOACTIVATE } else { SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW };
+                let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, 0, 0, flags);
                 SelectObject(dc, old);
                 let _ = DeleteObject(HGDIOBJ(dib.0));
             }

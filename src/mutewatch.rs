@@ -98,7 +98,8 @@ fn drain(s: &Stream) -> (bool, f32) {
 fn tones(muted: bool, volume: u8) -> Vec<u8> {
     const RATE: u32 = 24_000;
     let (a, b) = if muted { (700.0f32, 440.0f32) } else { (440.0f32, 700.0f32) };
-    let amp = (volume.min(100) as f32 / 100.0) * 0.5 * i16::MAX as f32;
+    // Perceptually usable range: 0 % is silent, 1 % is already audible, 100 % is loud but not harsh.
+    let amp = (0.12 + 0.68 * (volume.min(100) as f32 / 100.0)) * i16::MAX as f32;
     let note = (RATE as f32 * 0.075) as usize;
     let mut pcm: Vec<i16> = Vec::with_capacity(note * 2);
     for (idx, f) in [a, b].into_iter().enumerate() {

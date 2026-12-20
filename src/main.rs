@@ -25,7 +25,7 @@ use tao::{
 };
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use windows::{
-    Win32::{Foundation::GetLastError, System::Threading::CreateMutexW},
+    Win32::{Foundation::{GetLastError, POINT, RECT}, System::Threading::CreateMutexW, UI::WindowsAndMessaging::GetCursorPos},
     core::w,
 };
 
@@ -127,13 +127,16 @@ fn main() {
     let mut have_state = false;
     let mut last_pill_tick = Instant::now() - Duration::from_secs(5);
 
-    // Hover bookkeeping for the details card.
-    let mut pill_hover = false;
-    let mut show_card_at: Option<Instant> = None;
-    let mut hide_card_at: Option<Instant> = None;
-
+    // Hover handling: the pill reports mouse movement; leaving is detected by polling the cursor,
+    // which (unlike WM_MOUSELEAVE) does not flap while windows are shown or re-ordered.
+    let mut hover_active = false;
+    let mut hover_since: Option<Instant> = None;
+    let mut leave_since: Option<Instant> = None;
+    let mut suppress_card = false;
+    let mut last_tip = String::new();
+    let mut last_dot = [0u8; 3];
     event_loop.run(move |event, target, flow| {
-        let wake = if popups.card_open() { Duration::from_millis(60) } else if popups.mixer_open() { Duration::from_millis(150) } else { Duration::from_millis(400) };
+        let wake = if hover_active || popups.card_open() { Duration::from_millis(50) } else if popups.mixer_open() { Duration::from_millis(150) } else { Duration::from_millis(400) };
         *flow = ControlFlow::WaitUntil(Instant::now() + wake);
 
         // Create the pill once the loop runs (it needs the message pump of this thread).
@@ -153,7 +156,11 @@ fn main() {
                         let cfg = cfg.lock().unwrap();
                         let alias = cfg.devices.iter().find(|e| e.id == d.id).and_then(|e| e.alias.clone());
                         let label = config::display_name(&d.name, alias.as_deref(), &cfg.name_style);
-                        PillState { text: pill_label(&label), dot: dot_color(snap, muted), muted }
+                        let mut text = pill_label(&label);
+                        if muted {
+                            text.push_str(" · muted");
+                        }
+                        PillState { text, dot: dot_color(snap, muted), muted }
                     });
                 w.update(state.as_ref());
             }
@@ -162,30 +169,44 @@ fn main() {
         match event {
             Event::NewEvents(_) | Event::MainEventsCleared => {
                 let now = Instant::now();
-                if show_card_at.is_some_and(|t| now >= t) {
-                    show_card_at = None;
-                    if pill_hover && !popups.card_open() {
-                        let anchor = pill.as_ref().and_then(|p| p.rect());
-                        popups.open_card(target, anchor, &snap, muted);
+                if hover_active || popups.card_open() {
+                    let mut pt = POINT::default();
+                    let _ = unsafe { GetCursorPos(&mut pt) };
+                    let inside = |r: &RECT| pt.x >= r.left && pt.x < r.right && pt.y >= r.top && pt.y < r.bottom;
+                    let over_pill = pill.as_ref().and_then(|p| p.rect()).is_some_and(|r| inside(&r));
+                    let over_card = popups.card_rect().is_some_and(|r| inside(&r));
+                    if !over_pill {
+                        suppress_card = false;
+                        hover_since = None;
+                    } else if !popups.card_open() && !popups.deliberate_open() && !suppress_card {
+                        let since = *hover_since.get_or_insert(now);
+                        if now.duration_since(since) > Duration::from_millis(220) {
+                            hover_since = None;
+                            let anchor = pill.as_ref().and_then(|p| p.rect());
+                            popups.open_card(target, anchor, &snap, muted);
+                        }
                     }
-                }
-                if hide_card_at.is_some_and(|t| now >= t) {
-                    hide_card_at = None;
-                    if !pill_hover && !popups.card_hover() {
-                        popups.close(Kind::Card);
+                    if popups.card_open() {
+                        if over_pill || over_card {
+                            leave_since = None;
+                        } else if now.duration_since(*leave_since.get_or_insert(now)) > Duration::from_millis(300) {
+                            leave_since = None;
+                            popups.close(Kind::Card);
+                        }
+                        popups.push_level();
                     }
-                }
-                if popups.card_open() {
-                    popups.push_level();
+                    if !over_pill && !popups.card_open() {
+                        hover_active = false;
+                    }
                 }
                 popups.push_mixer(false);
                 if now.duration_since(last_pill_tick) > Duration::from_millis(900) {
                     last_pill_tick = now;
+                    popups.reap();
                     let enabled = cfg.lock().unwrap().widget_enabled;
                     refresh_pill(&mut pill, &snap, muted, have_state, enabled);
                 }
-            }
-            Event::UserEvent(UserEvent::State(s)) => {
+            }            Event::UserEvent(UserEvent::State(s)) => {
                 snap = s;
                 have_state = true;
                 let icon = make_icon(dot_color(&snap, muted));
@@ -197,7 +218,12 @@ fn main() {
                         .map(|r| inner_name(&r.name))
                         .unwrap_or("none")
                 );
+                let dot = dot_color(&snap, muted);
+                let changed = tip != last_tip || dot != last_dot;
+                last_tip = tip.clone();
+                last_dot = dot;
                 match &tray {
+                    Some(_) if !changed => {}
                     None => {
                         tray = TrayIconBuilder::new()
                             .with_tooltip(tip)
@@ -225,35 +251,21 @@ fn main() {
                 popups.push_state(&snap, muted);
             }
             Event::UserEvent(UserEvent::Pill(e)) => match e {
-                WidgetEvent::HoverStart => {
-                    if !pill_hover {
-                        pill_hover = true;
-                        hide_card_at = None;
-                        if !popups.card_open() {
-                            show_card_at = Some(Instant::now() + Duration::from_millis(250));
-                        }
-                    }
-                }
-                WidgetEvent::HoverEnd => {
-                    pill_hover = false;
-                    show_card_at = None;
-                    hide_card_at = Some(Instant::now() + Duration::from_millis(350));
-                }
+                WidgetEvent::HoverStart => hover_active = true,
+                WidgetEvent::HoverEnd => {}
                 WidgetEvent::Click => {
-                    popups.close(Kind::Card);
-                    pill_hover = false;
+                    suppress_card = true;
                     let anchor = pill.as_ref().and_then(|p| p.rect());
-                    popups.open_mixer(target, anchor);
+                    popups.toggle_mixer(target, anchor, &snap, muted);
                 }
                 WidgetEvent::RightClick => {
-                    popups.close(Kind::Card);
+                    suppress_card = true;
                     let anchor = pill.as_ref().and_then(|p| p.rect());
                     popups.open_menu(target, anchor, &snap, muted);
                 }
-            },
-            Event::UserEvent(UserEvent::Tray(e)) => {
+            },            Event::UserEvent(UserEvent::Tray(e)) => {
                 if let TrayIconEvent::Click { rect, button, button_state: MouseButtonState::Up, .. } = e {
-                    let anchor = Some(windows::Win32::Foundation::RECT {
+                    let anchor = Some(RECT {
                         left: rect.position.x as i32,
                         top: rect.position.y as i32,
                         right: (rect.position.x + rect.size.width as f64) as i32,
@@ -270,13 +282,6 @@ fn main() {
                 let outcome = popups.handle_ipc(kind, &body, target, &snap, muted);
                 if outcome.quit {
                     *flow = ControlFlow::Exit;
-                }
-                if outcome.card_hover_changed {
-                    if popups.card_hover() {
-                        hide_card_at = None;
-                    } else {
-                        hide_card_at = Some(Instant::now() + Duration::from_millis(250));
-                    }
                 }
                 if outcome.cfg_changed {
                     let enabled = cfg.lock().unwrap().widget_enabled;

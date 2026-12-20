@@ -7,7 +7,7 @@
 use std::{
     sync::{
         Mutex, OnceLock,
-        atomic::{AtomicBool, AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
         mpsc::{self, RecvTimeoutError, Sender},
     },
     thread,
@@ -36,6 +36,13 @@ enum Event {
 static TX: OnceLock<Mutex<Sender<Event>>> = OnceLock::new();
 static VK: AtomicU32 = AtomicU32::new(0xA3); // VK_RCONTROL
 static DOWN: AtomicBool = AtomicBool::new(false);
+/// Milliseconds (process clock) of the last key event seen for the hold key, repeats included.
+static LAST_EVENT: AtomicU64 = AtomicU64::new(0);
+
+fn now_ms() -> u64 {
+    static START: OnceLock<std::time::Instant> = OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64
+}
 
 /// Virtual-key code for a `hold_key` name from the config.
 pub fn vk_for(name: &str) -> u32 {
@@ -54,6 +61,7 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
         let kb = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
         if kb.vkCode == VK.load(Ordering::Relaxed) {
             let msg = wparam.0 as u32;
+            LAST_EVENT.store(now_ms(), Ordering::Relaxed);
             let event = if msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN {
                 // Ignore auto-repeat: only the first down counts.
                 (!DOWN.swap(true, Ordering::Relaxed)).then_some(Event::Down)
@@ -107,8 +115,12 @@ pub fn spawn(cfg: Shared) {
                 Ok(Event::Up) => silencer.end(),
                 Err(RecvTimeoutError::Timeout) => {
                     if silencer.is_active() {
-                        // Safety net for a lost key-up.
-                        let still_down = unsafe { GetAsyncKeyState(key as i32) } < 0;
+                        // Safety net for a lost key-up. Another app's keyboard hook may swallow the key so that
+                        // GetAsyncKeyState reads 'up' while it is physically held; auto-repeat events still
+                        // reach this hook, so only trust 'up' once the key has also been silent for a while.
+                        let async_down = unsafe { GetAsyncKeyState(key as i32) } < 0;
+                        let recent = now_ms().saturating_sub(LAST_EVENT.load(Ordering::Relaxed)) < 1500;
+                        let still_down = async_down || recent;
                         if still_down {
                             let c = cfg.lock().unwrap().clone();
                             silencer.tick(&c);

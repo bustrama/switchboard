@@ -86,7 +86,7 @@ impl Default for Config {
             widget_enabled: true,
             silence_enabled: true,
             hold_key: "RightCtrl".into(),
-            silence_exempt: Vec::new(),
+            silence_exempt: vec!["claude.exe".into()],
             silence_all_sessions: false,
             duck_enabled: true,
             duck_percent: 60,
@@ -132,10 +132,17 @@ fn path() -> PathBuf {
 impl Config {
     pub fn load() -> Self {
         match std::fs::read_to_string(path()) {
-            Ok(text) => toml::from_str(&text).unwrap_or_else(|e| {
-                crate::log::line(format!("config.toml is invalid ({e}); using defaults"));
-                Self::default()
-            }),
+            Ok(text) => {
+                let mut c: Self = toml::from_str(&text).unwrap_or_else(|e| {
+                    crate::log::line(format!("config.toml is invalid ({e}); using defaults"));
+                    Self::default()
+                });
+                // The Claude desktop app's dictation must never be muted by the hold key.
+                if !c.silence_exempt.iter().any(|x| x.eq_ignore_ascii_case("claude.exe")) {
+                    c.silence_exempt.push("claude.exe".into());
+                }
+                c
+            }
             Err(_) => Self::default(),
         }
     }
