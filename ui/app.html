@@ -120,6 +120,16 @@ select{background:#30343a;color:var(--text);border:1px solid var(--line);border-
 .mrow .grip{align-self:stretch;width:38px;display:flex;align-items:center;justify-content:center;background:#2b2f36;border-radius:6px;font-size:18px;letter-spacing:-4px;flex:none}
 .mrow .ar{width:30px;height:30px;font-size:14px}
 .mrow{cursor:grab}
+#mixer .panel.two{width:800px;display:grid;grid-template-columns:1fr 1fr}
+#mixer .col{min-width:0;padding-bottom:6px}
+#mixer .col.side{border-left:1px solid var(--line);background:#20232a}
+#mixer .col.side .mh{padding-top:14px}
+/* drag handles: wide to grab, quiet to look at */
+.rowi .grip,.mrow .grip{background:transparent;color:#6b7178;border-radius:8px;transition:background .12s,color .12s}
+.rowi .grip:hover,.mrow .grip:hover{background:rgba(255,255,255,.06);color:var(--text)}
+.rowi{background:var(--row)}
+.mrow{border-radius:0}
+.mrow.act{border-left-color:var(--green)}
 </style>
 </head>
 <body>
@@ -302,7 +312,7 @@ function fit(){
   if (k !== lastFit) { lastFit = k; send({c:'size', w:Math.ceil(r.width), h:Math.ceil(r.height)}); }
 }
 let M = null, mKeys = '', micKey = '', dragExe = null, lastSend = 0, micDrag = null;
-function buildMixerFrame(){ if (!document.getElementById('mrows')) { root.innerHTML = '<div class="wrap"><div class="panel"><div class="mh"><b>Microphones</b><span class="small">drag to set priority</span></div><div id="mics"></div><div class="mh" style="padding-top:14px"><b>Volume</b><span class="small">per app · remembered</span></div><div id="mrows"></div><div class="mf">Saved levels are applied when an app starts playing sound.</div></div></div>'; mKeys = ''; micKey = ''; } }
+function buildMixerFrame(){ if (!document.getElementById('mrows')) { root.innerHTML = '<div class="wrap"><div class="panel two"><div class="col"><div class="mh"><b>Volume</b><span class="small">per app, remembered</span></div><div id="mrows"></div><div class="mf">Saved levels are applied when an app starts playing sound.</div></div><div class="col side"><div class="mh"><b>Microphones</b><span class="small">drag to set priority</span></div><div id="mics"></div></div></div></div>'; mKeys = ''; micKey = ''; } }
 function paintMics(){
   buildMixerFrame();
   const box = document.getElementById('mics'); if (!S || !box || micDrag) return;

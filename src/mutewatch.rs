@@ -162,9 +162,13 @@ pub fn spawn(cfg: Shared, notify: impl Fn(bool) + Send + 'static) {
         let mut last_sound = Instant::now();
         let mut last_heard = Instant::now();
         let mut reported = false;
+        let mut retry_open = Instant::now();
+        let mut quiet_logged = false;
+        let mut peak_hold = 0f32;
+        let mut peak_since = Instant::now();
 
         loop {
-            thread::sleep(Duration::from_millis(60));
+            thread::sleep(Duration::from_millis(30));
             let c = cfg.lock().unwrap().clone();
 
             // Follow the default microphone.
@@ -189,9 +193,17 @@ pub fn spawn(cfg: Shared, notify: impl Fn(bool) + Send + 'static) {
             let wants_stream = wants_silence || LEVEL_WANTED.load(Ordering::Relaxed);
             if wants_stream && stream.is_none() {
                 if let Some(d) = &dev {
-                    stream = open_stream(d);
-                    stream_since = Instant::now();
-                    last_heard = Instant::now();
+                    if Instant::now() >= retry_open {
+                        stream = open_stream(d);
+                        stream_since = Instant::now();
+                        last_heard = Instant::now();
+                        if stream.is_none() {
+                            crate::log::line("silence watch: cannot open a capture stream on the default microphone");
+                            retry_open = Instant::now() + Duration::from_secs(5);
+                        } else if wants_silence {
+                            crate::log::line("silence watch: listening on the default microphone");
+                        }
+                    }
                 }
             } else if !wants_stream {
                 stream = None;
@@ -205,8 +217,19 @@ pub fn spawn(cfg: Shared, notify: impl Fn(bool) + Send + 'static) {
                 if LEVEL_WANTED.load(Ordering::Relaxed) {
                     LEVEL.store(peak.to_bits(), Ordering::Relaxed);
                 }
-                silent_muted = wants_silence && stream_since.elapsed() > Duration::from_millis(1200)
-                    && last_heard.elapsed() > Duration::from_millis(900);
+                // Diagnostics: note when the input goes completely quiet or comes back, with levels.
+                peak_hold = peak_hold.max(peak);
+                if wants_silence && peak_since.elapsed() >= Duration::from_millis(500) {
+                    let quiet = peak_hold == 0.0;
+                    if quiet != quiet_logged {
+                        quiet_logged = quiet;
+                        crate::log::line(format!("silence watch: input {} (peak {:.6})", if quiet { "exactly zero" } else { "has signal" }, peak_hold));
+                    }
+                    peak_hold = 0.0;
+                    peak_since = Instant::now();
+                }
+                silent_muted = wants_silence && stream_since.elapsed() > Duration::from_millis(500)
+                    && last_heard.elapsed() > Duration::from_millis(250);
             }
 
             let muted = endpoint_muted || silent_muted;
