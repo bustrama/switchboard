@@ -32,7 +32,17 @@ headset is switched off, so Windows keeps recording from a dead mic.
   - *experimental* silencing of other apps' capture sessions. On some systems Windows turns a single
     session mute into a mute of the whole microphone; Switchboard detects that, switches the option off
     and says so in the log. It is off by default.
-- Settings are organised in tabs: Microphones, While I hold a key, Sound, General.
+- **Keep input volume**: pin a microphone's Windows input volume at a chosen percentage, so mics that
+  record at different levels stay matched.
+- **Compare microphones**: record several microphones at once (beeps mark the start and the end) and play
+  each take back as often as you like, at its recorded level.
+- **Tone correction and noise reduction** (optional, per microphone, needs
+  [Equalizer APO](https://sourceforge.net/projects/equalizerapo/) installed on that microphone through its
+  Configurator): Switchboard writes `switchboard.txt` in Equalizer APO's config folder with a `GraphicEQ`
+  curve and, if you put the [RNNoise](https://github.com/werman/noise-suppression-for-voice) VST plugin
+  `rnnoise_mono.dll` in `%APPDATA%\Switchboard`, a noise filter. The plugin is copied next to Equalizer APO's
+  config because the audio service cannot read your profile. Off by default; Switchboard does not download anything.
+- Settings are organised in tabs: Microphones, Compare, While I hold a key, Sound, General.
 - Per-user, no admin rights, ~15 to 30 MB RAM, well under 1% of one core.
 
 ## Screenshots
