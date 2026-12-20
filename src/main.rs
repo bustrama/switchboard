@@ -84,6 +84,10 @@ fn dot_color(snap: &Snapshot, muted: bool) -> [u8; 3] {
 }
 
 fn main() {
+    if std::env::args().any(|a| a == "--restore") {
+        silence::restore_leftovers();
+        return;
+    }
     // Single instance.
     unsafe {
         let _ = CreateMutexW(None, true, w!("Local\\Switchboard.SingleInstance"));
