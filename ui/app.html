@@ -54,6 +54,9 @@ html,body{margin:0;background:var(--card);color:var(--text);font-family:'Segoe U
 .rowi .nm .a{font-size:15px}.rowi .nm .b{font-size:12px;color:var(--muted)}
 .chip{font-size:12px;padding:4px 10px;border-radius:12px;background:#2f3338;color:#c4c7cc}
 .chip.on{background:#17361f;color:#7ee0a0}.chip.off{background:#3a2e1e;color:#e0b97e}
+.rowi .opts{display:flex;flex-direction:column;gap:6px;margin-top:8px;align-items:flex-start}
+.rowi .opts .alias{margin:0}
+.rowi .nm{min-width:0}
 .rowi label.m{font-size:12px;color:var(--muted);display:flex;gap:6px;align-items:center}
 .line{height:1px;background:var(--line);margin:8px 0}
 .opt{display:flex;align-items:center;gap:16px;padding:6px 0}
@@ -222,10 +225,10 @@ function tabMics(c) {
     const chip = isAct ? '<span class="chip on">Active</span>' : !d.connected ? '<span class="chip">Not connected</span>' : !d.available ? '<span class="chip off">Off</span>' : '<span class="chip">Standby</span>';
     const sub = d.hasPower ? 'Power detected through the dongle' : (d.connected ? 'Always on while plugged in' : 'Remembered device');
     h += `<div class="rowi ${isAct ? 'act' : ''}" draggable="true" data-id="${esc(d.id)}"><span class="grip" aria-hidden="true">\u22EE\u22EE</span><span class="n">${d.rank}</span>
-      <div class="nm"><div class="a">${esc(d.label)}</div><div class="b">${esc(inner(d.name))} \u00B7 ${sub}</div></div>${c.name_style === 'custom' ? `<input class="alias" data-alias="${esc(d.id)}" maxlength="24" placeholder="Short name" value="${esc(d.alias || '')}">` : ''}
+      <div class="nm"><div class="a">${esc(d.label)}</div><div class="b">${esc(inner(d.name))} \u00B7 ${sub}</div><div class="opts">${c.name_style === 'custom' ? `<input class="alias" data-alias="${esc(d.id)}" maxlength="24" placeholder="Short name" value="${esc(d.alias || '')}">` : ''}
       <label class="m"><input type="checkbox" data-lk="${esc(d.id)}" ${d.lock != null ? 'checked' : ''}>Keep input volume at <input type="range" min="0" max="100" data-lkv="${esc(d.id)}" value="${d.lock != null ? d.lock : (d.vol != null ? d.vol : 80)}" style="width:90px;vertical-align:middle" ${d.lock != null ? '' : 'disabled'}> <span data-lkt="${esc(d.id)}">${d.lock != null ? d.lock : (d.vol != null ? d.vol : 80)}</span>%</label>
-      <label class="m"><input type="checkbox" data-tone="${esc(d.id)}" ${d.tone ? 'checked' : ''}>Tone correction (needs Equalizer APO on this microphone)</label>
-      <label class="m"><input type="checkbox" data-sil="${esc(d.id)}" ${d.silence ? 'checked' : ''}>Also detect mute from silence (experimental)</label>${chip}</div>`;
+      <label class="m"><input type="checkbox" data-tone="${esc(d.id)}" ${d.tone ? 'checked' : ''}>Tone correction (Equalizer APO)</label>
+      <label class="m"><input type="checkbox" data-sil="${esc(d.id)}" ${d.silence ? 'checked' : ''}>Also detect mute from silence (experimental)</label></div></div>${chip}</div>`;
   }
   if (!S.devices.length) h += '<div class="small">No microphones found.</div>';
   return h + '</div>';
