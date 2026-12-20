@@ -46,7 +46,7 @@ pub fn rgba(rgb: [u8; 3], muted: bool) -> Vec<u8> {
             let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
             let badge_d = round_box(px, py, 32.0, 31.0, 15.0);
             let badge = cov(badge_d);
-            let ring = (badge - cov(badge_d + 2.0)).max(0.0);
+            let ring = 0.0f32;
             let dd = (px - 49.0).hypot(py - 49.0);
             let halo = cov(dd - 10.0);
             let dot = cov(dd - 6.6);
