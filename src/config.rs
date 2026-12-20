@@ -25,6 +25,9 @@ pub struct DeviceEntry {
     /// Short name chosen by the user, shown when Config::name_style is custom.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alias: Option<String>,
+    /// Keep this microphone's Windows input volume at this percentage (evens out mics that record at different levels).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_volume: Option<u8>,
 }
 
 fn is_false(b: &bool) -> bool {

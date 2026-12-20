@@ -8,6 +8,7 @@ use windows::{
     Win32::{
         Devices::FunctionDiscovery::PKEY_Device_FriendlyName,
         Media::Audio::{
+            Endpoints::IAudioEndpointVolume,
             DEVICE_STATE_ACTIVE, EDataFlow, ERole, IMMDeviceEnumerator, MMDeviceEnumerator, eCapture, eRender,
             eCommunications, eConsole, eMultimedia,
         },
@@ -107,5 +108,24 @@ pub fn set_default_capture(id: &str) -> Result<()> {
             policy.SetDefaultEndpoint(PCWSTR(wide.as_ptr()), role).ok()?;
         }
         Ok(())
+    }
+}
+
+/// Current master volume (0..=100) of a capture endpoint, or None when it is not available.
+pub fn capture_volume(id: &str) -> Option<u8> {
+    unsafe {
+        let dev = enumerator().ok()?.GetDevice(PCWSTR(id.encode_utf16().chain(Some(0)).collect::<Vec<u16>>().as_ptr())).ok()?;
+        let v: IAudioEndpointVolume = dev.Activate(CLSCTX_ALL, None).ok()?;
+        Some((v.GetMasterVolumeLevelScalar().ok()? * 100.0).round() as u8)
+    }
+}
+
+/// Set the master volume (0..=100) of a capture endpoint.
+pub fn set_capture_volume(id: &str, pct: u8) -> Result<()> {
+    unsafe {
+        let wide: Vec<u16> = id.encode_utf16().chain(Some(0)).collect();
+        let dev = enumerator()?.GetDevice(PCWSTR(wide.as_ptr()))?;
+        let v: IAudioEndpointVolume = dev.Activate(CLSCTX_ALL, None)?;
+        v.SetMasterVolumeLevelScalar(f32::from(pct.min(100)) / 100.0, std::ptr::null())
     }
 }

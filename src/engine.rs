@@ -168,6 +168,18 @@ pub fn spawn(cfg: Shared, notify: impl Fn(Snapshot) + Send + 'static) {
                 pending = None;
             }
 
+            for e in view.devices.iter().filter(|e| e.input_volume.is_some()) {
+                let want = e.input_volume.unwrap_or(100);
+                if let Some(cur) = devices::capture_volume(&e.id) {
+                    if cur != want {
+                        match devices::set_capture_volume(&e.id, want) {
+                            Ok(()) => crate::log::line(format!("input volume {} -> {want}% (was {cur}%)", e.name)),
+                            Err(err) => crate::log::line(format!("setting input volume for {} failed: {err}", e.name)),
+                        }
+                    }
+                }
+            }
+
             follower.step(&view, &snap.devices, &cfg);
 
             // 5. Publish if anything the UI shows changed.
@@ -270,7 +282,7 @@ fn tick(cfg: &Config, det: &mut Detectors) -> (Snapshot, Vec<Update>, Option<Str
     if known.is_empty() {
         if let Some(def) = devices::default_capture_id() {
             if let Some(m) = mics.iter().find(|m| m.id == def) {
-                let e = DeviceEntry { id: m.id.clone(), name: m.name.clone(), power_name: None, power_source: None, detect_silence_mute: false, alias: None };
+                let e = DeviceEntry { id: m.id.clone(), name: m.name.clone(), power_name: None, power_source: None, detect_silence_mute: false, alias: None, input_volume: None };
                 known.push(e.clone());
                 updates.push(Update::Add(e));
             }
@@ -286,7 +298,7 @@ fn tick(cfg: &Config, det: &mut Detectors) -> (Snapshot, Vec<Update>, Option<Str
                 }
             }
             None => {
-                let e = DeviceEntry { id: m.id.clone(), name: m.name.clone(), power_name: None, power_source: None, detect_silence_mute: false, alias: None };
+                let e = DeviceEntry { id: m.id.clone(), name: m.name.clone(), power_name: None, power_source: None, detect_silence_mute: false, alias: None, input_volume: None };
                 known.push(e.clone());
                 updates.push(Update::Add(e));
             }
