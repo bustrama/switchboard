@@ -1,4 +1,4 @@
-﻿# Switchboard
+# Switchboard
 
 A small, fast Windows tray tool that keeps the right microphone selected.
 Rank your microphones once; Switchboard makes the highest-ranked one that is *really on* the default
@@ -36,6 +36,10 @@ headset is switched off, so Windows keeps recording from a dead mic.
 - Per-user, no admin rights, ~15 to 30 MB RAM, well under 1% of one core.
 
 ## Screenshots
+
+The taskbar widget (next to the notification area):
+
+![Taskbar widget](docs/widget.png)
 
 | Taskbar popup | Hover card |
 |---|---|
