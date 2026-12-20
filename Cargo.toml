@@ -1,0 +1,39 @@
+[package]
+name = "switchboard"
+version = "0.1.0"
+edition = "2024"
+description = "Tiny Windows tray tool that keeps your default microphone on the best device that is actually switched on."
+license = "MIT"
+repository = "https://github.com/bustrama/switchboard"
+readme = "README.md"
+
+[dependencies]
+hidapi = { version = "2.6.7", default-features = false, features = ["windows-native"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tao = "0.38.0"
+toml = "1.2.3"
+tray-icon = "0.28.0"
+windows-core = "0.101.0"
+
+[dependencies.windows]
+version = "0.101.0"
+features = [
+    "Win32_Foundation",
+    "Win32_Media_Audio",
+    "Win32_Security",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_UI_Shell_PropertiesSystem",
+    "Win32_Devices_FunctionDiscovery",
+]
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

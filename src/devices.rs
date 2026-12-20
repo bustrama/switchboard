@@ -1,0 +1,94 @@
+//! Capture-device enumeration and default-device switching (Windows Core Audio).
+
+#![allow(non_snake_case)] // COM method names mirror the Windows headers
+
+use std::ffi::c_void;
+
+use windows::{
+    Win32::{
+        Devices::FunctionDiscovery::PKEY_Device_FriendlyName,
+        Media::Audio::{
+            DEVICE_STATE_ACTIVE, ERole, IMMDeviceEnumerator, MMDeviceEnumerator, eCapture,
+            eCommunications, eConsole, eMultimedia,
+        },
+        System::Com::{
+            CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, STGM_READ,
+        },
+        System::Com::StructuredStorage::PropVariantToStringAlloc,
+    },
+    core::{GUID, HRESULT, PCWSTR, Result, interface},
+};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mic {
+    pub id: String,
+    pub name: String,
+}
+
+pub fn init_com() {
+    unsafe {
+        // S_FALSE (already initialised) is fine; ignore the result.
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+    }
+}
+
+fn enumerator() -> Result<IMMDeviceEnumerator> {
+    unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }
+}
+
+/// All currently *active* capture endpoints.
+pub fn list_capture() -> Result<Vec<Mic>> {
+    unsafe {
+        let en = enumerator()?;
+        let coll = en.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE)?;
+        let mut out = Vec::new();
+        for i in 0..coll.GetCount()? {
+            let dev = coll.Item(i)?;
+            let id = dev.GetId()?.to_string()?;
+            let store = dev.OpenPropertyStore(STGM_READ)?;
+            let pv = store.GetValue(&PKEY_Device_FriendlyName)?;
+            let name = PropVariantToStringAlloc(&pv)?.to_string()?;
+            out.push(Mic { id, name });
+        }
+        Ok(out)
+    }
+}
+
+/// Endpoint id of the default capture device for a role (Console role is used as "the" default).
+pub fn default_capture_id() -> Option<String> {
+    unsafe {
+        let dev = enumerator().ok()?.GetDefaultAudioEndpoint(eCapture, eConsole).ok()?;
+        dev.GetId().ok()?.to_string().ok()
+    }
+}
+
+// Undocumented but stable since Windows 7; used by every default-device switcher.
+#[interface("f8679f50-850a-41cf-9c72-430f290290c8")]
+unsafe trait IPolicyConfig: windows::core::IUnknown {
+    fn GetMixFormat(&self, a: PCWSTR, b: *mut *mut c_void) -> HRESULT;
+    fn GetDeviceFormat(&self, a: PCWSTR, b: i32, c: *mut *mut c_void) -> HRESULT;
+    fn ResetDeviceFormat(&self, a: PCWSTR) -> HRESULT;
+    fn SetDeviceFormat(&self, a: PCWSTR, b: *mut c_void, c: *mut c_void) -> HRESULT;
+    fn GetProcessingPeriod(&self, a: PCWSTR, b: i32, c: *mut i64, d: *mut i64) -> HRESULT;
+    fn SetProcessingPeriod(&self, a: PCWSTR, b: *mut i64) -> HRESULT;
+    fn GetShareMode(&self, a: PCWSTR, b: *mut c_void) -> HRESULT;
+    fn SetShareMode(&self, a: PCWSTR, b: *mut c_void) -> HRESULT;
+    fn GetPropertyValue(&self, a: PCWSTR, b: i32, c: *const c_void, d: *mut c_void) -> HRESULT;
+    fn SetPropertyValue(&self, a: PCWSTR, b: i32, c: *const c_void, d: *const c_void) -> HRESULT;
+    fn SetDefaultEndpoint(&self, a: PCWSTR, role: ERole) -> HRESULT;
+    fn SetEndpointVisibility(&self, a: PCWSTR, b: i32) -> HRESULT;
+}
+
+const CLSID_POLICY_CONFIG_CLIENT: GUID = GUID::from_u128(0x870af99c_171d_4f9e_af0d_e63df40c2bc9);
+
+/// Make `id` the default capture device for Console, Multimedia *and* Communications.
+pub fn set_default_capture(id: &str) -> Result<()> {
+    unsafe {
+        let policy: IPolicyConfig = CoCreateInstance(&CLSID_POLICY_CONFIG_CLIENT, None, CLSCTX_ALL)?;
+        let wide: Vec<u16> = id.encode_utf16().chain(Some(0)).collect();
+        for role in [eConsole, eMultimedia, eCommunications] {
+            policy.SetDefaultEndpoint(PCWSTR(wide.as_ptr()), role).ok()?;
+        }
+        Ok(())
+    }
+}
