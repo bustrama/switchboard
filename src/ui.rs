@@ -210,6 +210,24 @@ impl Popups {
         self.open(t, Kind::Mixer, anchor, s, m);
     }
 
+    /// Playback devices for the settings list, refreshed at most every few seconds.
+    fn outputs(&self) -> Value {
+        thread_local! {
+            static CACHE: std::cell::RefCell<Option<(Instant, Value)>> = const { std::cell::RefCell::new(None) };
+        }
+        CACHE.with(|c| {
+            let mut c = c.borrow_mut();
+            if let Some((t, v)) = c.as_ref() {
+                if t.elapsed().as_secs() < 5 {
+                    return v.clone();
+                }
+            }
+            let v = json!(devices::list_render().unwrap_or_default().iter().map(|d| json!({"id": d.id, "name": d.name})).collect::<Vec<_>>());
+            *c = Some((Instant::now(), v.clone()));
+            v
+        })
+    }
+
     fn mixer_json(&self) -> Value {
         let saved = self.cfg.lock().unwrap().app_volumes.clone();
         json!(mixer::list(&saved))
@@ -300,11 +318,13 @@ impl Popups {
             "lastSwitch": snap.last_switch,
             "muted": muted,
             "startup": autostart::is_enabled(),
+            "outputs": self.outputs(),
             "version": env!("CARGO_PKG_VERSION"),
             "cfg": {
                 "silence_enabled": c.silence_enabled, "hold_key": c.hold_key, "duck_enabled": c.duck_enabled,
                 "duck_percent": c.duck_percent, "feedback_enabled": c.feedback_enabled,
                 "feedback_volume": c.feedback_volume, "widget_enabled": c.widget_enabled, "name_style": c.name_style,
+                "output_follow": c.output_follow, "output_fallback_id": c.output_fallback_id, "mute_key": c.mute_key,
             }
         })
     }
@@ -499,6 +519,9 @@ impl Popups {
                     ("feedback_enabled", Value::Bool(b)) => c.feedback_enabled = *b,
                     ("widget_enabled", Value::Bool(b)) => c.widget_enabled = *b,
                     ("hold_key", Value::String(s)) => c.hold_key = s.clone(),
+                    ("mute_key", Value::String(s)) if s.is_empty() || (s.starts_with('F') && s.len() <= 3) => c.mute_key = s.clone(),
+                    ("output_follow", Value::Bool(b)) => c.output_follow = *b,
+                    ("output_fallback_id", Value::String(s)) => c.output_fallback_id = if s.is_empty() { None } else { Some(s.clone()) },
                     ("name_style", Value::String(s)) if ["full", "brand", "model", "custom"].contains(&s.as_str()) => c.name_style = s.clone(),
                     ("duck_percent", Value::Number(n)) => c.duck_percent = n.as_u64().unwrap_or(60).clamp(10, 95) as u8,
                     ("feedback_volume", Value::Number(n)) => c.feedback_volume = n.as_u64().unwrap_or(30).min(100) as u8,

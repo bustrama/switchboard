@@ -118,6 +118,7 @@ pub fn spawn(cfg: Shared, notify: impl Fn(Snapshot) + Send + 'static) {
         let mut pending: Option<(String, u8)> = None;
         let mut last_switch: Option<(String, String)> = None;
         let mut last_snapshot: Option<Snapshot> = None;
+        let mut follower = crate::output::Follower::default();
 
         loop {
             // 1. Read config (short lock).
@@ -166,6 +167,8 @@ pub fn spawn(cfg: Shared, notify: impl Fn(Snapshot) + Send + 'static) {
                 last_target = None;
                 pending = None;
             }
+
+            follower.step(&view, &snap.devices, &cfg);
 
             // 5. Publish if anything the UI shows changed.
             snap.default_id = devices::default_capture_id();

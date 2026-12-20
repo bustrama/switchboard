@@ -17,7 +17,7 @@ use std::{
 use windows::Win32::{
     System::LibraryLoader::GetModuleHandleW,
     UI::{
-        Input::KeyboardAndMouse::GetAsyncKeyState,
+        Input::KeyboardAndMouse::{GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY},
         WindowsAndMessaging::{
             CallNextHookEx, DispatchMessageW, GetMessageW, KBDLLHOOKSTRUCT, MSG, SetWindowsHookExW,
             TranslateMessage, WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
@@ -78,6 +78,29 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
 }
 
+/// Press or release a key for other apps (their push-to-mute keybind).
+fn send_key(vk: u32, up: bool) {
+    let input = INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: VIRTUAL_KEY(vk as u16),
+                wScan: 0,
+                dwFlags: if up { KEYEVENTF_KEYUP } else { Default::default() },
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    };
+    unsafe { SendInput(&[input], std::mem::size_of::<INPUT>() as i32) };
+}
+
+/// Virtual-key of the configured push-to-mute key (F13..F24 only, never the hold key itself).
+fn mute_vk(name: &str, hold: u32) -> Option<u32> {
+    let vk = name.strip_prefix('F').and_then(|n| n.parse::<u32>().ok()).filter(|f| (13..=24).contains(f)).map(|f| 0x70 + f - 1)?;
+    (vk != hold).then_some(vk)
+}
+
 /// Start the hook thread and the worker thread.
 pub fn spawn(cfg: Shared) {
     let (tx, rx) = mpsc::channel::<Event>();
@@ -100,6 +123,7 @@ pub fn spawn(cfg: Shared) {
     thread::spawn(move || {
         crate::devices::init_com();
         let mut silencer = Silencer::default();
+        let mut key_down: Option<u32> = None;
         loop {
             // Keep the hook's key in step with the config.
             let key = vk_for(&cfg.lock().unwrap().hold_key);
@@ -108,6 +132,10 @@ pub fn spawn(cfg: Shared) {
             match rx.recv_timeout(Duration::from_millis(150)) {
                 Ok(Event::Down) => {
                     let c = cfg.lock().unwrap().clone();
+                    if let (None, Some(vk)) = (key_down, mute_vk(&c.mute_key, key)) {
+                        send_key(vk, false);
+                        key_down = Some(vk);
+                    }
                     if c.silence_enabled || c.duck_enabled {
                         silencer.begin(&c);
                         if c.silence_enabled && crate::silence::UNSUPPORTED.load(Ordering::Relaxed) {
@@ -117,9 +145,14 @@ pub fn spawn(cfg: Shared) {
                         }
                     }
                 }
-                Ok(Event::Up) => silencer.end(),
+                Ok(Event::Up) => {
+                    silencer.end();
+                    if let Some(vk) = key_down.take() {
+                        send_key(vk, true);
+                    }
+                }
                 Err(RecvTimeoutError::Timeout) => {
-                    if silencer.is_active() {
+                    if silencer.is_active() || key_down.is_some() {
                         // Safety net for a lost key-up. Another app's keyboard hook may swallow the key so that
                         // GetAsyncKeyState reads 'up' while it is physically held; auto-repeat events still
                         // reach this hook, so only trust 'up' once the key has also been silent for a while.
@@ -127,11 +160,16 @@ pub fn spawn(cfg: Shared) {
                         let recent = now_ms().saturating_sub(LAST_EVENT.load(Ordering::Relaxed)) < 1500;
                         let still_down = async_down || recent;
                         if still_down {
-                            let c = cfg.lock().unwrap().clone();
-                            silencer.tick(&c);
+                            if silencer.is_active() {
+                                let c = cfg.lock().unwrap().clone();
+                                silencer.tick(&c);
+                            }
                         } else {
                             DOWN.store(false, Ordering::Relaxed);
                             silencer.end();
+                            if let Some(vk) = key_down.take() {
+                                send_key(vk, true);
+                            }
                         }
                     }
                 }

@@ -8,6 +8,7 @@ mod hotkey;
 mod log;
 mod mixer;
 mod mutewatch;
+mod output;
 mod presence;
 mod silence;
 mod ui;

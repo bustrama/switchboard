@@ -178,7 +178,10 @@ function renderSettings(){
   if (!S.devices.length) h += '<div class="small">No microphones found.</div>';
   h += `<div class="line"></div><h2>While I hold a key</h2>
     <div class="opt"><div class="l"><div class="a">Silence the mic for other apps <span class="chip">experimental</span></div><div class="b">Hold <select id="key">${Object.entries(keyNames).map(([k,n]) => `<option value="${k}" ${c.hold_key===k?'selected':''}>${n}</option>`).join('')}</select> to dictate without a call hearing you. Apps already using the mic are muted; the app you dictate into keeps hearing you. On some microphones Windows mutes the whole device instead; Switchboard detects that and turns this off by itself.</div></div>${tg(c.silence_enabled,'sil')}</div>
+    <div class="opt"><div class="l"><div class="a">Also press a key for other apps</div><div class="b">For apps with their own push-to-mute (Discord: Settings, Keybinds, Push to Mute). Pick the same key there. Held while you hold the key above.</div></div><select id="mkey">${[['', 'Off'], ...[24,23,22,21,20,19,18,17,16,15,14,13].map(n => ['F' + n, 'F' + n])].map(([k, n]) => `<option value="${k}" ${c.mute_key===k?'selected':''}>${n}</option>`).join('')}</select></div>
     <div class="opt"><div class="l"><div class="a">Lower music and other sound</div><div class="b">Fades back when you let go. Voice chat apps stay untouched.</div></div>${slider('duck', c.duck_percent, 10, 95, v => 'Lower by ' + v + '%')}${tg(c.duck_enabled,'dk')}</div>
+    <div class="opt"><div class="l"><div class="a">Move sound to the headset when it turns on</div><div class="b">And back when it turns off. Works for microphones that have power detection.</div></div>${tg(c.output_follow,'ofl')}</div>
+    <div class="opt ${c.output_follow ? '' : 'dim'}"><div class="l"><div class="a">When the headset is off, play on</div><div class="b">Automatic uses whatever was playing before the headset took over.</div></div><select id="ofb"><option value="">Automatic</option>${(S.outputs||[]).map(o => `<option value="${esc(o.id)}" ${c.output_fallback_id===o.id?'selected':''}>${esc(o.name)}</option>`).join('')}</select></div>
     <div class="opt"><div class="l"><div class="a">Play a soft sound when muted or unmuted</div><div class="b">Two different tones. The taskbar widget turns red while muted.</div></div>${slider('fb', c.feedback_volume, 0, 100, v => 'Volume ' + v + '%')}${tg(c.feedback_enabled,'fbk')}</div>
     <div class="opt"><div class="l"><div class="a">Show the active microphone on the taskbar</div><div class="b">A small pill next to the notification area. Hover for details.</div></div>${tg(c.widget_enabled,'wd')}</div>
     <div class="line"></div>
@@ -189,9 +192,11 @@ function renderSettings(){
   $('close').onclick = () => send({c:'close'});
   $('tb').onmousedown = (e) => { if (e.target.id !== 'close') send({c:'drag'}); };
   const bindTg = (id, k) => $(id).onclick = () => send({c:'cfg', k, v: !c[k]});
-  bindTg('sil','silence_enabled'); bindTg('dk','duck_enabled'); bindTg('fbk','feedback_enabled'); bindTg('wd','widget_enabled');
+  bindTg('sil','silence_enabled'); bindTg('dk','duck_enabled'); bindTg('fbk','feedback_enabled'); bindTg('wd','widget_enabled'); bindTg('ofl','output_follow');
   $('nstyle').onchange = (e) => send({c:'cfg', k:'name_style', v:e.target.value});
   root.querySelectorAll('input[data-alias]').forEach(i => i.onchange = () => send({c:'dev', id:i.dataset.alias, k:'alias', v:i.value}));
+  $('mkey').onchange = (e) => send({c:'cfg', k:'mute_key', v:e.target.value});
+  $('ofb').onchange = (e) => send({c:'cfg', k:'output_fallback_id', v:e.target.value});
   $('key').onchange = (e) => send({c:'cfg', k:'hold_key', v:e.target.value});
   const bindSl = (id, k, label, min, max) => { const el = $(id); el.oninput = () => { el.style.setProperty('--p', (el.value-min)*100/(max-min)+'%'); $(id+'v').textContent = label(+el.value); }; el.onchange = () => send({c:'cfg', k, v:+el.value}); };
   bindSl('duck','duck_percent', v => 'Lower by ' + v + '%', 10, 95); bindSl('fb','feedback_volume', v => 'Volume ' + v + '%', 0, 100);

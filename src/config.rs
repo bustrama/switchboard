@@ -48,6 +48,17 @@ pub struct Config {
     /// Remembered per-app volume (percent), keyed by lower-case executable name.
     pub app_volumes: std::collections::BTreeMap<String, u8>,
 
+    /// Move the sound output to the headset when it turns on, and back when it turns off.
+    pub output_follow: bool,
+    /// Where sound goes when the headset is off (playback endpoint id). None = what was in use
+    /// before the headset took over.
+    pub output_fallback_id: Option<String>,
+    /// The playback device that was in use before the headset took over (remembered across runs).
+    pub output_last_id: Option<String>,
+    /// Key pressed (and held) while the hold key is down, for apps with their own push-to-mute
+    /// keybind (Discord): F13..F24, or empty for none.
+    pub mute_key: String,
+
     /// Show the active microphone as a pill next to the notification area.
     pub widget_enabled: bool,
 
@@ -83,6 +94,10 @@ impl Default for Config {
             devices: Vec::new(),
             name_style: "full".into(),
             app_volumes: Default::default(),
+            output_follow: false,
+            output_fallback_id: None,
+            output_last_id: None,
+            mute_key: String::new(),
             widget_enabled: true,
             silence_enabled: false,
             hold_key: "RightCtrl".into(),

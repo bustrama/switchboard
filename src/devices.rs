@@ -8,7 +8,7 @@ use windows::{
     Win32::{
         Devices::FunctionDiscovery::PKEY_Device_FriendlyName,
         Media::Audio::{
-            DEVICE_STATE_ACTIVE, ERole, IMMDeviceEnumerator, MMDeviceEnumerator, eCapture,
+            DEVICE_STATE_ACTIVE, EDataFlow, ERole, IMMDeviceEnumerator, MMDeviceEnumerator, eCapture, eRender,
             eCommunications, eConsole, eMultimedia,
         },
         System::Com::{
@@ -38,9 +38,26 @@ fn enumerator() -> Result<IMMDeviceEnumerator> {
 
 /// All currently *active* capture endpoints.
 pub fn list_capture() -> Result<Vec<Mic>> {
+    list(eCapture)
+}
+
+/// All currently *active* playback endpoints (speakers, headphones).
+pub fn list_render() -> Result<Vec<Mic>> {
+    list(eRender)
+}
+
+/// Endpoint id of the default playback device.
+pub fn default_render_id() -> Option<String> {
+    unsafe {
+        let dev = enumerator().ok()?.GetDefaultAudioEndpoint(eRender, eConsole).ok()?;
+        dev.GetId().ok()?.to_string().ok()
+    }
+}
+
+fn list(flow: EDataFlow) -> Result<Vec<Mic>> {
     unsafe {
         let en = enumerator()?;
-        let coll = en.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE)?;
+        let coll = en.EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE)?;
         let mut out = Vec::new();
         for i in 0..coll.GetCount()? {
             let dev = coll.Item(i)?;
