@@ -456,6 +456,18 @@ impl Popups {
                 drop(c);
                 self.push_mixer(true);
             }
+            "testkey" => {
+                let c = self.cfg.lock().unwrap().clone();
+                if let Some(vk) = crate::hotkey::mute_vk(&c.mute_key, crate::hotkey::vk_for(&c.hold_key)) {
+                    // Five seconds to click Record in the other app, then a short real key press.
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_secs(5));
+                        crate::hotkey::send_key(vk, false);
+                        std::thread::sleep(std::time::Duration::from_millis(200));
+                        crate::hotkey::send_key(vk, true);
+                    });
+                }
+            }
             "openSettings" => self.open_settings(target, snap, muted),
             "folder" => {
                 let _ = std::process::Command::new("explorer").arg(config::dir()).spawn();

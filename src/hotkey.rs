@@ -79,7 +79,7 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
 }
 
 /// Press or release a key for other apps (their push-to-mute keybind).
-fn send_key(vk: u32, up: bool) {
+pub(crate) fn send_key(vk: u32, up: bool) {
     let input = INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
@@ -96,7 +96,7 @@ fn send_key(vk: u32, up: bool) {
 }
 
 /// Virtual-key of the configured push-to-mute key (F13..F24 only, never the hold key itself).
-fn mute_vk(name: &str, hold: u32) -> Option<u32> {
+pub(crate) fn mute_vk(name: &str, hold: u32) -> Option<u32> {
     let vk = name.strip_prefix('F').and_then(|n| n.parse::<u32>().ok()).filter(|f| (13..=24).contains(f)).map(|f| 0x70 + f - 1)?;
     (vk != hold).then_some(vk)
 }

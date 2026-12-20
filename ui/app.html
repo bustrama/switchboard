@@ -85,6 +85,19 @@ select{background:#30343a;color:var(--text);border:1px solid var(--line);border-
 .app .saved{font-size:11px;color:var(--green);cursor:default;white-space:nowrap}.app .saved:hover{text-decoration:line-through}
 .empty{padding:18px 16px;color:var(--muted);font-size:13px}
 .mf{border-top:1px solid var(--line);padding:8px 16px 12px;font-size:12px;color:var(--muted)}
+.mrow{display:flex;align-items:center;gap:10px;padding:8px 16px;font-size:13px;border-left:3px solid transparent}
+.mrow.act{border-left-color:var(--green);background:var(--row)}
+.mrow.over{outline:2px dashed var(--green);outline-offset:-2px}
+.mrow.gone .mnm{color:var(--muted)}
+.mrow .grip{color:var(--muted);cursor:grab;letter-spacing:-3px}
+.mrow .n{width:14px;color:var(--muted)}
+.mrow .mnm{flex:1}
+.mrow .mst{font-size:11px;color:var(--muted)}
+.mrow.act .mst{color:var(--green)}
+.mrow .ar{background:#30343a;color:var(--text);border:1px solid var(--line);border-radius:5px;width:24px;height:22px;padding:0;cursor:default;font-size:12px}
+.mrow .ar:disabled{opacity:.3}.mrow .ar:hover:not(:disabled){background:#3a3f46}
+.keybtn{background:#30343a;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:4px 10px;font:inherit;font-size:12px;cursor:default;white-space:nowrap}
+.keybtn:hover:not(:disabled){background:#3a3f46}.keybtn:disabled{opacity:.4}
 </style>
 </head>
 <body>
@@ -178,7 +191,7 @@ function renderSettings(){
   if (!S.devices.length) h += '<div class="small">No microphones found.</div>';
   h += `<div class="line"></div><h2>While I hold a key</h2>
     <div class="opt"><div class="l"><div class="a">Silence the mic for other apps <span class="chip">experimental</span></div><div class="b">Hold <select id="key">${Object.entries(keyNames).map(([k,n]) => `<option value="${k}" ${c.hold_key===k?'selected':''}>${n}</option>`).join('')}</select> to dictate without a call hearing you. Apps already using the mic are muted; the app you dictate into keeps hearing you. On some microphones Windows mutes the whole device instead; Switchboard detects that and turns this off by itself.</div></div>${tg(c.silence_enabled,'sil')}</div>
-    <div class="opt"><div class="l"><div class="a">Also press a key for other apps</div><div class="b">For apps with their own push-to-mute (Discord: Settings, Keybinds, Push to Mute). Pick the same key there. Held while you hold the key above.</div></div><select id="mkey">${[['', 'Off'], ...[24,23,22,21,20,19,18,17,16,15,14,13].map(n => ['F' + n, 'F' + n])].map(([k, n]) => `<option value="${k}" ${c.mute_key===k?'selected':''}>${n}</option>`).join('')}</select></div>
+    <div class="opt"><div class="l"><div class="a">Also press a key for other apps</div><div class="b">For apps with their own push-to-mute (Discord: Settings, Keybinds, Push to Mute). Pick the same key there. Held while you hold the key above. To record it in that app: click its Record button, then Press it for me here; the key is sent 5 seconds later.</div></div><select id="mkey">${[['', 'Off'], ...[24,23,22,21,20,19,18,17,16,15,14,13].map(n => ['F' + n, 'F' + n])].map(([k, n]) => `<option value="${k}" ${c.mute_key===k?'selected':''}>${n}</option>`).join('')}</select><button class="keybtn" id="tkey" ${c.mute_key ? '' : 'disabled'}>Press it for me</button></div>
     <div class="opt"><div class="l"><div class="a">Lower music and other sound</div><div class="b">Fades back when you let go. Voice chat apps stay untouched.</div></div>${slider('duck', c.duck_percent, 10, 95, v => 'Lower by ' + v + '%')}${tg(c.duck_enabled,'dk')}</div>
     <div class="opt"><div class="l"><div class="a">Move sound to the headset when it turns on</div><div class="b">And back when it turns off. Works for microphones that have power detection.</div></div>${tg(c.output_follow,'ofl')}</div>
     <div class="opt ${c.output_follow ? '' : 'dim'}"><div class="l"><div class="a">When the headset is off, play on</div><div class="b">Automatic uses whatever was playing before the headset took over.</div></div><select id="ofb"><option value="">Automatic</option>${(S.outputs||[]).map(o => `<option value="${esc(o.id)}" ${c.output_fallback_id===o.id?'selected':''}>${esc(o.name)}</option>`).join('')}</select></div>
@@ -195,6 +208,7 @@ function renderSettings(){
   bindTg('sil','silence_enabled'); bindTg('dk','duck_enabled'); bindTg('fbk','feedback_enabled'); bindTg('wd','widget_enabled'); bindTg('ofl','output_follow');
   $('nstyle').onchange = (e) => send({c:'cfg', k:'name_style', v:e.target.value});
   root.querySelectorAll('input[data-alias]').forEach(i => i.onchange = () => send({c:'dev', id:i.dataset.alias, k:'alias', v:i.value}));
+  $('tkey').onclick = () => { const b = $('tkey'); let n = 5; b.disabled = true; b.textContent = 'Pressing in 5'; const t = setInterval(() => { n -= 1; if (n <= 0) { clearInterval(t); b.textContent = 'Press it for me'; b.disabled = !c.mute_key; } else b.textContent = 'Pressing in ' + n; }, 1000); send({c:'testkey'}); };
   $('mkey').onchange = (e) => send({c:'cfg', k:'mute_key', v:e.target.value});
   $('ofb').onchange = (e) => send({c:'cfg', k:'output_fallback_id', v:e.target.value});
   $('key').onchange = (e) => send({c:'cfg', k:'hold_key', v:e.target.value});
@@ -220,10 +234,28 @@ function fit(){
   const r = el.getBoundingClientRect(); const k = Math.ceil(r.width) + 'x' + Math.ceil(r.height);
   if (k !== lastFit) { lastFit = k; send({c:'size', w:Math.ceil(r.width), h:Math.ceil(r.height)}); }
 }
-let M = null, mKeys = '', dragExe = null, lastSend = 0;
-function buildMixerFrame(){ if (!document.getElementById('mrows')) { root.innerHTML = '<div class="wrap"><div class="panel"><div class="mh"><b>Volume</b><span class="small">per app · changes are remembered</span></div><div id="mrows"></div><div class="mf">Saved levels are applied when an app starts playing sound.</div></div></div>'; mKeys = ''; } }
+let M = null, mKeys = '', micKey = '', dragExe = null, lastSend = 0, micDrag = null;
+function buildMixerFrame(){ if (!document.getElementById('mrows')) { root.innerHTML = '<div class="wrap"><div class="panel"><div class="mh"><b>Microphones</b><span class="small">drag to set priority</span></div><div id="mics"></div><div class="mh" style="padding-top:14px"><b>Volume</b><span class="small">per app · remembered</span></div><div id="mrows"></div><div class="mf">Saved levels are applied when an app starts playing sound.</div></div></div>'; mKeys = ''; micKey = ''; } }
+function paintMics(){
+  buildMixerFrame();
+  const box = document.getElementById('mics'); if (!S || !box || micDrag) return;
+  const key = JSON.stringify(S.devices.map(d => [d.id, d.label, d.available, d.connected, d.id === S.defaultId]));
+  if (key === micKey) return; micKey = key;
+  const st = (d) => d.id === S.defaultId ? 'Active' : !d.connected ? 'Not connected' : !d.available ? 'Off' : 'Standby';
+  box.innerHTML = S.devices.map((d, i) => `<div class="mrow ${d.id === S.defaultId ? 'act' : ''} ${d.connected ? '' : 'gone'}" draggable="true" data-id="${esc(d.id)}"><span class="grip">\u22EE\u22EE</span><span class="n">${d.rank}</span><span class="mnm">${esc(d.label)}</span><span class="mst">${st(d)}</span><button class="ar" data-d="-1" ${i === 0 ? 'disabled' : ''}>\u2191</button><button class="ar" data-d="1" ${i === S.devices.length - 1 ? 'disabled' : ''}>\u2193</button></div>`).join('') || '<div class="empty">No microphones found.</div>';
+  const move = (id, to) => { const ids = S.devices.map(d => d.id); ids.splice(ids.indexOf(id), 1); ids.splice(to, 0, id); send({c:'reorder', ids}); };
+  box.querySelectorAll('.mrow').forEach(r => {
+    r.querySelectorAll('.ar').forEach(b => b.onclick = () => { const i = S.devices.findIndex(d => d.id === r.dataset.id); move(r.dataset.id, i + Number(b.dataset.d)); });
+    r.ondragstart = (e) => { micDrag = r.dataset.id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', micDrag); };
+    r.ondragend = () => { micDrag = null; micKey = ''; paintMics(); };
+    r.ondragover = (e) => { e.preventDefault(); r.classList.add('over'); };
+    r.ondragleave = () => r.classList.remove('over');
+    r.ondrop = (e) => { e.preventDefault(); const from = micDrag; micDrag = null; if (from && from !== r.dataset.id) move(from, S.devices.findIndex(d => d.id === r.dataset.id)); };
+  });
+  fit();
+}
 function paintMixer(){
-  if (!M) return; buildMixerFrame();
+  buildMixerFrame(); if (!M) return;
   const rows = document.getElementById('mrows'), keys = M.map(a => a.exe).join('|');
   if (keys !== mKeys) {
     mKeys = keys;
@@ -249,7 +281,7 @@ function paintMixer(){
 }
 window.setMixer = (a) => { M = a; paintMixer(); };
 window.addEventListener('pointerup', () => { dragExe = null; });
-function render(){ if (VIEW === 'mixer') { paintMixer(); return; } if (!S) return; ({card:renderCard, menu:renderMenu, settings:renderSettings})[VIEW](); }
+function render(){ if (VIEW === 'mixer') { paintMics(); paintMixer(); return; } if (!S) return; ({card:renderCard, menu:renderMenu, settings:renderSettings})[VIEW](); }
 window.setState = (s) => { S = s; render(); };
 if (VIEW === 'card') { root.addEventListener('mouseenter', () => send({c:'cardHover', v:true})); document.addEventListener('mouseleave', () => send({c:'cardHover', v:false})); }
 document.addEventListener('contextmenu', e => e.preventDefault());
