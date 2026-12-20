@@ -5,6 +5,7 @@ mod config;
 mod devices;
 mod engine;
 mod hotkey;
+mod icon;
 mod log;
 mod mixer;
 mod mutewatch;
@@ -43,19 +44,8 @@ pub enum UserEvent {
     Tray(TrayIconEvent),
 }
 
-fn make_icon(rgb: [u8; 3]) -> Icon {
-    // A filled disc with a soft edge; generated in code to keep the binary asset-free.
-    const N: u32 = 32;
-    let mut px = Vec::with_capacity((N * N * 4) as usize);
-    let c = (N as f32 - 1.0) / 2.0;
-    for y in 0..N {
-        for x in 0..N {
-            let d = ((x as f32 - c).powi(2) + (y as f32 - c).powi(2)).sqrt();
-            let a = (c + 0.5 - d).clamp(0.0, 1.0);
-            px.extend_from_slice(&[rgb[0], rgb[1], rgb[2], (a * 255.0) as u8]);
-        }
-    }
-    Icon::from_rgba(px, N, N).expect("icon")
+fn make_icon(rgb: [u8; 3], muted: bool) -> Icon {
+    Icon::from_rgba(icon::rgba(rgb, muted), icon::N, icon::N).expect("icon")
 }
 
 /// Inner part of a Windows friendly name: "Microphone (Razer Seiren V3 Mini)" -> "Razer Seiren V3 Mini".
@@ -210,7 +200,7 @@ fn main() {
             }            Event::UserEvent(UserEvent::State(s)) => {
                 snap = s;
                 have_state = true;
-                let icon = make_icon(dot_color(&snap, muted));
+                let icon = make_icon(dot_color(&snap, muted), muted);
                 let tip = format!(
                     "Switchboard - mic: {}",
                     snap.devices
@@ -245,7 +235,7 @@ fn main() {
             Event::UserEvent(UserEvent::Muted(m)) => {
                 muted = m;
                 if let Some(t) = &tray {
-                    let _ = t.set_icon(Some(make_icon(dot_color(&snap, muted))));
+                    let _ = t.set_icon(Some(make_icon(dot_color(&snap, muted), muted)));
                 }
                 let enabled = cfg.lock().unwrap().widget_enabled;
                 refresh_pill(&mut pill, &snap, muted, have_state, enabled);
