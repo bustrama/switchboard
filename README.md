@@ -22,9 +22,9 @@ headset is switched off, so Windows keeps recording from a dead mic.
 - **Sound follows the headset** (optional): when the headset turns on, playback moves to it; when it turns
   off, playback returns to the device you choose (or whatever was playing before).
 - **Mute feedback**: a soft falling/rising tone (volume adjustable) and a red indicator when the active mic is
-  muted or unmuted. Reads the Windows endpoint mute flag; per-device opt-in "detect hardware mute button"
-  also watches for digital silence (for mics and headsets whose button mutes in firmware), within about
-  a quarter of a second.
+  muted or unmuted. Reads the Windows endpoint mute flag, and the hardware mute buttons of the HyperX Cloud III Wireless
+  and Razer Seiren V3 Mini directly over HID (instant, exact). An experimental per-device option also
+  guesses mute from digital silence, but quiet rooms and noise gates can fool it, so it is off by default.
 - **While I hold a key** (default Right Ctrl), all optional:
   - lower music and other sound, with a switch per app (e.g. lower Spotify, leave Discord alone);
   - press a spare key (F13 to F24) for other apps, so you can bind it to their own push-to-mute
@@ -71,8 +71,8 @@ The installer script is `installer/switchboard.iss` (Inno Setup 6).
   sound settings use.
 - Per-app volume and the experimental per-app muting use the Windows audio session API (`ISimpleAudioVolume`); mute state is persisted so a crash
   cannot leave an app muted: it is restored at next start and on uninstall.
-- If you enable "detect hardware mute button" for a mic, Switchboard opens a quiet capture stream on it to
-  look for digital silence. Audio is never stored or sent anywhere; nothing leaves your machine.
+- If you enable "also detect mute from silence" for a mic, Switchboard opens a quiet capture stream on it
+  to look for digital silence. Audio is never stored or sent anywhere; nothing leaves your machine.
 - HeadsetControl and BatteryHub are optional and not bundled.
 
 ## License
