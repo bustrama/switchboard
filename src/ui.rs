@@ -240,15 +240,17 @@ impl Popups {
                     return v.clone();
                 }
             }
-            let v = json!(mixer::list(&Default::default()).iter().map(|a| json!({"exe": a.exe, "name": a.name})).collect::<Vec<_>>());
+            let v = json!(mixer::list(&Default::default(), "").iter().map(|a| json!({"exe": a.exe, "name": a.name})).collect::<Vec<_>>());
             *c = Some((Instant::now(), v.clone()));
             v
         })
     }
 
     fn mixer_json(&self) -> Value {
-        let saved = self.cfg.lock().unwrap().app_volumes.clone();
-        json!(mixer::list(&saved))
+        let dev = devices::default_render_id().unwrap_or_default();
+        let saved = self.cfg.lock().unwrap().volumes_for(&dev);
+        let name = devices::list_render().unwrap_or_default().into_iter().find(|d| d.id == dev).map(|d| d.name).unwrap_or_default();
+        json!({"device": name, "apps": mixer::list(&saved, &dev)})
     }
 
     /// Refresh the open mixer (throttled); `force` bypasses the throttle.
@@ -454,9 +456,10 @@ impl Popups {
                 let exe = msg.get("exe").and_then(Value::as_str).unwrap_or("").to_lowercase();
                 let v = msg.get("v").and_then(Value::as_u64).unwrap_or(100).min(100) as u8;
                 if !exe.is_empty() {
-                    mixer::set_volume(&exe, v);
+                    let dev = devices::default_render_id().unwrap_or_default();
+                    mixer::set_volume(&exe, v, &dev);
                     let mut c = self.cfg.lock().unwrap();
-                    c.app_volumes.insert(exe, v);
+                    c.device_volumes.entry(dev).or_default().insert(exe, v);
                     if msg.get("final").and_then(Value::as_bool).unwrap_or(false) {
                         c.save();
                     }
@@ -464,13 +467,17 @@ impl Popups {
             }
             "appmute" => {
                 let exe = msg.get("exe").and_then(Value::as_str).unwrap_or("").to_lowercase();
-                mixer::set_mute(&exe, msg.get("v").and_then(Value::as_bool).unwrap_or(false));
+                let dev = devices::default_render_id().unwrap_or_default();
+                mixer::set_mute(&exe, msg.get("v").and_then(Value::as_bool).unwrap_or(false), &dev);
                 self.push_mixer(true);
             }
             "appforget" => {
                 let exe = msg.get("exe").and_then(Value::as_str).unwrap_or("").to_lowercase();
                 let mut c = self.cfg.lock().unwrap();
                 c.app_volumes.remove(&exe);
+                if let Some(d) = c.device_volumes.get_mut(&devices::default_render_id().unwrap_or_default()) {
+                    d.remove(&exe);
+                }
                 c.save();
                 drop(c);
                 self.push_mixer(true);

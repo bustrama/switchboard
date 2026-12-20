@@ -311,8 +311,8 @@ function fit(){
   const r = el.getBoundingClientRect(); const k = Math.ceil(r.width) + 'x' + Math.ceil(r.height);
   if (k !== lastFit) { lastFit = k; send({c:'size', w:Math.ceil(r.width), h:Math.ceil(r.height)}); }
 }
-let M = null, mKeys = '', micKey = '', dragExe = null, lastSend = 0, micDrag = null;
-function buildMixerFrame(){ if (!document.getElementById('mrows')) { root.innerHTML = '<div class="wrap"><div class="panel two"><div class="col"><div class="mh"><b>Volume</b><span class="small">per app, remembered</span></div><div id="mrows"></div><div class="mf">Saved levels are applied when an app starts playing sound.</div></div><div class="col side"><div class="mh"><b>Microphones</b><span class="small">drag to set priority</span></div><div id="mics"></div></div></div></div>'; mKeys = ''; micKey = ''; } }
+let MD = "", M = null, mKeys = '', micKey = '', dragExe = null, lastSend = 0, micDrag = null;
+function buildMixerFrame(){ if (!document.getElementById('mrows')) { root.innerHTML = '<div class="wrap"><div class="panel two"><div class="col"><div class="mh"><b>Volume</b><span class="small" id="mdev">per app, remembered</span></div><div id="mrows"></div><div class="mf">Saved levels are applied when an app starts playing sound.</div></div><div class="col side"><div class="mh"><b>Microphones</b><span class="small">drag to set priority</span></div><div id="mics"></div></div></div></div>'; mKeys = ''; micKey = ''; } }
 function paintMics(){
   buildMixerFrame();
   const box = document.getElementById('mics'); if (!S || !box || micDrag) return;
@@ -333,6 +333,7 @@ function paintMics(){
 }
 function paintMixer(){
   buildMixerFrame(); if (!M) return;
+  { const h = document.getElementById("mdev"); if (h) h.textContent = MD ? "on " + inner(MD) : "per app, remembered"; }
   const rows = document.getElementById('mrows'), keys = M.map(a => a.exe).join('|');
   if (keys !== mKeys) {
     mKeys = keys;
@@ -356,7 +357,7 @@ function paintMixer(){
   });
   fit();
 }
-window.setMixer = (a) => { M = a; paintMixer(); };
+window.setMixer = (o) => { M = Array.isArray(o) ? o : o.apps; MD = Array.isArray(o) ? "" : (o.device || ""); paintMixer(); };
 window.addEventListener('pointerup', () => { dragExe = null; });
 function render(){ if (VIEW === 'mixer') { paintMics(); paintMixer(); return; } if (!S) return; ({card:renderCard, menu:renderMenu, settings:renderSettings})[VIEW](); }
 window.setState = (s) => { S = s; render(); };

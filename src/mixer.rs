@@ -77,11 +77,11 @@ fn pretty(exe: &str) -> String {
 }
 
 /// Apps with a playback session, sounding ones first.
-pub fn list(saved: &BTreeMap<String, u8>) -> Vec<AppVol> {
+pub fn list(saved: &BTreeMap<String, u8>, device: &str) -> Vec<AppVol> {
     let me = std::process::id();
     let mut out: Vec<AppVol> = Vec::new();
     for s in silence::sessions(true) {
-        if s.pid == 0 || s.pid == me {
+        if s.pid == 0 || s.pid == me || (!device.is_empty() && s.endpoint_id != device) {
             continue;
         }
         let Some(exe) = app_name(s.pid) else { continue };
@@ -104,18 +104,18 @@ pub fn list(saved: &BTreeMap<String, u8>) -> Vec<AppVol> {
     out
 }
 
-pub fn set_volume(exe: &str, pct: u8) {
+pub fn set_volume(exe: &str, pct: u8, device: &str) {
     let v = (pct.min(100) as f32) / 100.0;
     for s in silence::sessions(true) {
-        if app_name(s.pid).as_deref() == Some(exe) {
+        if (device.is_empty() || s.endpoint_id == device) && app_name(s.pid).as_deref() == Some(exe) {
             let _ = unsafe { s.vol.SetMasterVolume(v, std::ptr::null()) };
         }
     }
 }
 
-pub fn set_mute(exe: &str, mute: bool) {
+pub fn set_mute(exe: &str, mute: bool, device: &str) {
     for s in silence::sessions(true) {
-        if app_name(s.pid).as_deref() == Some(exe) {
+        if (device.is_empty() || s.endpoint_id == device) && app_name(s.pid).as_deref() == Some(exe) {
             let _ = unsafe { s.vol.SetMute(mute, std::ptr::null()) };
         }
     }
@@ -131,8 +131,8 @@ pub fn spawn(cfg: Shared) {
             if HOLDING.load(Ordering::Relaxed) {
                 continue;
             }
-            let saved = cfg.lock().unwrap().app_volumes.clone();
-            if saved.is_empty() {
+            let conf = cfg.lock().unwrap().clone();
+            if conf.app_volumes.is_empty() && conf.device_volumes.values().all(|d| d.is_empty()) {
                 seen.clear();
                 continue;
             }
@@ -148,7 +148,8 @@ pub fn spawn(cfg: Shared) {
                     continue;
                 }
                 if let Some(exe) = app_name(s.pid) {
-                    if let Some(p) = saved.get(&exe) {
+                    let level = conf.device_volumes.get(&s.endpoint_id).and_then(|d| d.get(&exe)).or_else(|| conf.app_volumes.get(&exe));
+                    if let Some(p) = level {
                         let _ = unsafe { s.vol.SetMasterVolume(f32::from(*p) / 100.0, std::ptr::null()) };
                         crate::log::line(format!("mixer: {exe} set to {p}%"));
                     }

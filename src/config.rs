@@ -47,6 +47,8 @@ pub struct Config {
     pub name_style: String,
     /// Remembered per-app volume (percent), keyed by lower-case executable name.
     pub app_volumes: std::collections::BTreeMap<String, u8>,
+    /// Remembered per-app volume for each playback device (endpoint id -> exe -> percent).
+    pub device_volumes: std::collections::BTreeMap<String, std::collections::BTreeMap<String, u8>>,
 
     /// Move the sound output to the headset when it turns on, and back when it turns off.
     pub output_follow: bool,
@@ -94,6 +96,7 @@ impl Default for Config {
             devices: Vec::new(),
             name_style: "full".into(),
             app_volumes: Default::default(),
+            device_volumes: Default::default(),
             output_follow: false,
             output_fallback_id: None,
             output_last_id: None,
@@ -145,6 +148,15 @@ fn path() -> PathBuf {
 }
 
 impl Config {
+    /// Remembered levels that apply on one playback device: its own, over the old device-independent ones.
+    pub fn volumes_for(&self, device: &str) -> std::collections::BTreeMap<String, u8> {
+        let mut m = self.app_volumes.clone();
+        if let Some(d) = self.device_volumes.get(device) {
+            m.extend(d.iter().map(|(k, v)| (k.clone(), *v)));
+        }
+        m
+    }
+
     pub fn load() -> Self {
         match std::fs::read_to_string(path()) {
             Ok(text) => {
