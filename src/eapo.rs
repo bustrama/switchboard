@@ -30,7 +30,22 @@ fn short_name(name: &str) -> &str {
 /// Keeps `switchboard.txt` in step with the microphones' correction settings. Cheap to call often.
 pub fn sync(devices: &[DeviceEntry]) {
     let mut text = String::from("# Written by Switchboard. Edit the curves in config.toml, not here.\n");
-    let plugin = std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("Switchboard").join("rnnoise_mono.dll")).filter(|p| p.is_file());
+    let source = std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("Switchboard").join("rnnoise_mono.dll")).filter(|p| p.is_file());
+    // The audio service runs Equalizer APO as another account that cannot read this user's profile,
+    // so the plugin has to live next to the Equalizer APO configuration, which it can read.
+    let plugin = match (&source, dir()) {
+        (Some(src), Some(d)) => {
+            let target = d.join("switchboard_rnnoise_mono.dll");
+            let same = std::fs::metadata(&target).ok().map(|m| m.len()) == std::fs::metadata(src).ok().map(|m| m.len());
+            if !same {
+                if let Err(err) = std::fs::copy(src, &target) {
+                    crate::log::line(format!("copying the noise filter next to Equalizer APO failed: {err}"));
+                }
+            }
+            Some(target).filter(|t| t.is_file())
+        }
+        _ => None,
+    };
     for e in devices {
         let curve = e.tone_eq.as_deref().map(str::trim).filter(|c| !c.is_empty());
         let nr = e.noise_reduction && plugin.is_some();
