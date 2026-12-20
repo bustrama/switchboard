@@ -14,7 +14,7 @@ use tao::{
 use windows::Win32::Foundation::RECT;
 use wry::{WebContext, WebView, WebViewBuilder};
 
-use crate::{UserEvent, autostart, config, devices, engine::{Shared, Snapshot}, mutewatch};
+use crate::{UserEvent, autostart, config, devices, mixer, engine::{Shared, Snapshot}, mutewatch};
 
 const HTML: &str = include_str!("../ui/app.html");
 
@@ -23,6 +23,7 @@ pub enum Kind {
     Card,
     Menu,
     Settings,
+    Mixer,
 }
 
 impl Kind {
@@ -31,6 +32,7 @@ impl Kind {
             Kind::Card => "card",
             Kind::Menu => "menu",
             Kind::Settings => "settings",
+            Kind::Mixer => "mixer",
         }
     }
 }
@@ -56,6 +58,8 @@ pub struct Popups {
     card: Option<Pop>,
     menu: Option<Pop>,
     settings: Option<Pop>,
+    mixer: Option<Pop>,
+    mixer_at: std::time::Instant,
     card_hover: bool,
 }
 
@@ -66,7 +70,7 @@ impl Popups {
             .unwrap_or_else(std::env::temp_dir)
             .join("Switchboard")
             .join("webview");
-        Self { proxy, cfg, ctx: WebContext::new(Some(dir)), card: None, menu: None, settings: None, card_hover: false }
+        Self { proxy, cfg, ctx: WebContext::new(Some(dir)), card: None, menu: None, settings: None, mixer: None, mixer_at: std::time::Instant::now(), card_hover: false }
     }
 
     pub fn card_open(&self) -> bool {
@@ -81,6 +85,7 @@ impl Popups {
             Kind::Card => &mut self.card,
             Kind::Menu => &mut self.menu,
             Kind::Settings => &mut self.settings,
+            Kind::Mixer => &mut self.mixer,
         }
     }
 
@@ -142,6 +147,36 @@ impl Popups {
         self.open(t, Kind::Settings, None);
     }
 
+    pub fn mixer_open(&self) -> bool {
+        self.mixer.is_some()
+    }
+
+    pub fn open_mixer(&mut self, t: &EventLoopWindowTarget<UserEvent>, anchor: Option<RECT>) {
+        if self.mixer.is_some() {
+            self.close(Kind::Mixer);
+            return;
+        }
+        self.close(Kind::Menu);
+        self.open(t, Kind::Mixer, anchor);
+    }
+
+    fn mixer_json(&self) -> Value {
+        let saved = self.cfg.lock().unwrap().app_volumes.clone();
+        json!(mixer::list(&saved))
+    }
+
+    /// Refresh the open mixer (throttled); `force` bypasses the throttle.
+    pub fn push_mixer(&mut self, force: bool) {
+        if self.mixer.is_none() || (!force && self.mixer_at.elapsed().as_millis() < 450) {
+            return;
+        }
+        self.mixer_at = std::time::Instant::now();
+        let apps = self.mixer_json();
+        if let Some(p) = &self.mixer {
+            let _ = p.webview.evaluate_script(&format!("window.setMixer&&window.setMixer({apps})"));
+        }
+    }
+
     pub fn close(&mut self, kind: Kind) {
         if kind == Kind::Card {
             mutewatch::LEVEL_WANTED.store(false, Ordering::Relaxed);
@@ -151,7 +186,7 @@ impl Popups {
     }
 
     pub fn close_window(&mut self, id: WindowId) {
-        for k in [Kind::Card, Kind::Menu, Kind::Settings] {
+        for k in [Kind::Card, Kind::Menu, Kind::Settings, Kind::Mixer] {
             if self.slot(k).as_ref().is_some_and(|p| p.window.id() == id) {
                 self.close(k);
             }
@@ -160,8 +195,10 @@ impl Popups {
 
     /// The tray menu is dismissed when it loses focus, like a normal menu.
     pub fn focus_lost(&mut self, id: WindowId) {
-        if self.menu.as_ref().is_some_and(|p| p.window.id() == id) {
-            self.close(Kind::Menu);
+        for k in [Kind::Menu, Kind::Mixer] {
+            if self.slot(k).as_ref().is_some_and(|p| p.window.id() == id) {
+                self.close(k);
+            }
         }
     }
 
@@ -177,7 +214,7 @@ impl Popups {
                 json!({
                     "id": r.id, "name": r.name, "connected": r.connected, "available": r.available,
                     "hasPower": r.has_power_detector, "battery": r.battery, "rank": i + 1,
-                    "silence": e.detect_silence_mute,
+                    "silence": e.detect_silence_mute, "alias": e.alias, "label": config::display_name(&r.name, e.alias.as_deref(), &c.name_style),
                 })
             })
             .collect();
@@ -192,7 +229,7 @@ impl Popups {
             "cfg": {
                 "silence_enabled": c.silence_enabled, "hold_key": c.hold_key, "duck_enabled": c.duck_enabled,
                 "duck_percent": c.duck_percent, "feedback_enabled": c.feedback_enabled,
-                "feedback_volume": c.feedback_volume, "widget_enabled": c.widget_enabled,
+                "feedback_volume": c.feedback_volume, "widget_enabled": c.widget_enabled, "name_style": c.name_style,
             }
         })
     }
@@ -202,6 +239,7 @@ impl Popups {
             Kind::Card => &self.card,
             Kind::Menu => &self.menu,
             Kind::Settings => &self.settings,
+            Kind::Mixer => &self.mixer,
         };
         if let Some(p) = pop {
             let _ = p.webview.evaluate_script(&format!("window.setState({state})"));
@@ -209,11 +247,11 @@ impl Popups {
     }
 
     pub fn push_state(&mut self, snap: &Snapshot, muted: bool) {
-        if self.card.is_none() && self.menu.is_none() && self.settings.is_none() {
+        if self.card.is_none() && self.menu.is_none() && self.settings.is_none() && self.mixer.is_none() {
             return;
         }
         let state = self.state_json(snap, muted);
-        for k in [Kind::Card, Kind::Menu, Kind::Settings] {
+        for k in [Kind::Card, Kind::Menu, Kind::Settings, Kind::Mixer] {
             self.push_to(k, &state);
         }
     }
@@ -268,8 +306,9 @@ impl Popups {
         let mut out = Outcome::default();
         let Ok(msg) = serde_json::from_str::<Value>(body) else { return out };
         let cmd = msg.get("c").and_then(Value::as_str).unwrap_or("");
-        let set_cfg = |f: &dyn Fn(&mut config::Config)| {
-            let mut c = self.cfg.lock().unwrap();
+        let cfg_arc = self.cfg.clone();
+        let set_cfg = move |f: &dyn Fn(&mut config::Config)| {
+            let mut c = cfg_arc.lock().unwrap();
             f(&mut c);
             c.save();
         };
@@ -277,6 +316,9 @@ impl Popups {
             "ready" => {
                 let state = self.state_json(snap, muted);
                 self.push_to(kind, &state);
+                if kind == Kind::Mixer {
+                    self.push_mixer(true);
+                }
             }
             "size" => {
                 let w = msg.get("w").and_then(Value::as_f64).unwrap_or(400.0);
@@ -293,6 +335,31 @@ impl Popups {
             "cardHover" => {
                 self.card_hover = msg.get("v").and_then(Value::as_bool).unwrap_or(false);
                 out.card_hover_changed = true;
+            }
+            "appvol" => {
+                let exe = msg.get("exe").and_then(Value::as_str).unwrap_or("").to_lowercase();
+                let v = msg.get("v").and_then(Value::as_u64).unwrap_or(100).min(100) as u8;
+                if !exe.is_empty() {
+                    mixer::set_volume(&exe, v);
+                    let mut c = self.cfg.lock().unwrap();
+                    c.app_volumes.insert(exe, v);
+                    if msg.get("final").and_then(Value::as_bool).unwrap_or(false) {
+                        c.save();
+                    }
+                }
+            }
+            "appmute" => {
+                let exe = msg.get("exe").and_then(Value::as_str).unwrap_or("").to_lowercase();
+                mixer::set_mute(&exe, msg.get("v").and_then(Value::as_bool).unwrap_or(false));
+                self.push_mixer(true);
+            }
+            "appforget" => {
+                let exe = msg.get("exe").and_then(Value::as_str).unwrap_or("").to_lowercase();
+                let mut c = self.cfg.lock().unwrap();
+                c.app_volumes.remove(&exe);
+                c.save();
+                drop(c);
+                self.push_mixer(true);
             }
             "openSettings" => self.open_settings(target, snap, muted),
             "folder" => {
@@ -330,6 +397,15 @@ impl Popups {
             "dev" => {
                 let id = msg.get("id").and_then(Value::as_str).unwrap_or("");
                 let v = msg.get("v").and_then(Value::as_bool).unwrap_or(false);
+                if msg.get("k").and_then(Value::as_str) == Some("alias") {
+                    let a = msg.get("v").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                    set_cfg(&|c| {
+                        if let Some(d) = c.devices.iter_mut().find(|d| d.id == id) {
+                            d.alias = if a.is_empty() { None } else { Some(a.clone()) };
+                        }
+                    });
+                    out.cfg_changed = true;
+                }
                 if msg.get("k").and_then(Value::as_str) == Some("detect_silence_mute") {
                     set_cfg(&|c| {
                         if let Some(d) = c.devices.iter_mut().find(|d| d.id == id) {
@@ -348,6 +424,7 @@ impl Popups {
                     ("feedback_enabled", Value::Bool(b)) => c.feedback_enabled = *b,
                     ("widget_enabled", Value::Bool(b)) => c.widget_enabled = *b,
                     ("hold_key", Value::String(s)) => c.hold_key = s.clone(),
+                    ("name_style", Value::String(s)) if ["full", "brand", "model", "custom"].contains(&s.as_str()) => c.name_style = s.clone(),
                     ("duck_percent", Value::Number(n)) => c.duck_percent = n.as_u64().unwrap_or(60).clamp(10, 95) as u8,
                     ("feedback_volume", Value::Number(n)) => c.feedback_volume = n.as_u64().unwrap_or(30).min(100) as u8,
                     _ => {}
@@ -359,7 +436,7 @@ impl Popups {
         if matches!(cmd, "cfg" | "dev" | "reorder" | "forget" | "startup" | "use") {
             let snap = Snapshot { auto_switch: self.cfg.lock().unwrap().auto_switch, ..snap.clone() };
             let state = self.state_json(&snap, muted);
-            for k in [Kind::Card, Kind::Menu, Kind::Settings] {
+            for k in [Kind::Card, Kind::Menu, Kind::Settings, Kind::Mixer] {
                 self.push_to(k, &state);
             }
         }

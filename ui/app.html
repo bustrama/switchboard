@@ -70,6 +70,21 @@ select{background:#30343a;color:var(--text);border:1px solid var(--line);border-
 .foot{display:flex;justify-content:space-between;align-items:center;font-size:13px;color:var(--muted)}
 .foot .lk{cursor:default;padding:3px 6px;border-radius:5px}.foot .lk:hover{background:#30343a;color:var(--text)}
 .dim{opacity:.45;pointer-events:none}
+.alias{background:#30343a;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:5px 8px;font:inherit;font-size:12px;width:120px}
+.alias:focus{outline:1px solid var(--green)}
+#mixer .panel{width:380px}
+.mh{display:flex;justify-content:space-between;align-items:baseline;padding:14px 16px 4px;font-size:15px}
+.app{padding:10px 16px;display:flex;flex-direction:column;gap:8px}
+.app .top{display:flex;justify-content:space-between;align-items:baseline}
+.app .nm{font-size:14px}.app .st{font-size:12px;color:var(--muted)}
+.app.idle .nm{color:var(--muted)}
+.app .ctl{display:flex;align-items:center;gap:10px}
+.app .pct{width:38px;text-align:right;font-size:12px;color:var(--muted)}
+.app button{background:#30343a;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:3px 8px;font:inherit;font-size:12px;cursor:default;min-width:56px}
+.app button:hover{background:#3a3f46}.app button.on{background:#3a2428;color:#ffb3b3;border-color:#7a3a40}
+.app .saved{font-size:11px;color:var(--green);cursor:default;white-space:nowrap}.app .saved:hover{text-decoration:line-through}
+.empty{padding:18px 16px;color:var(--muted);font-size:13px}
+.mf{border-top:1px solid var(--line);padding:8px 16px 12px;font-size:12px;color:var(--muted)}
 </style>
 </head>
 <body>
@@ -99,9 +114,9 @@ function renderCard(){
   let rows = '';
   if (a.battery != null) rows += `<div class="kv"><span>Headset battery</span><span>${a.battery}%</span></div>`;
   if (S.lastSwitch && S.lastSwitch[1] === a.id) rows += `<div class="kv"><span>Switched here</span><span>${esc(S.lastSwitch[0])}</span></div>`;
-  const nextLine = next ? `<div class="next">${a.hasPower ? 'Next if headset turns off' : 'Next in line'}: <b>${esc(short(next.name))}</b></div>` : '';
+  const nextLine = next ? `<div class="next">${a.hasPower ? 'Next if headset turns off' : 'Next in line'}: <b>${esc(next.label)}</b></div>` : '';
   root.innerHTML = `<div class="wrap"><div class="panel" style="width:376px;padding:18px;display:flex;flex-direction:column;gap:14px">
-    <div class="t"><span class="dot ${dotClass()}"></span><span>${esc(inner(a.name))}</span></div>
+    <div class="t"><span class="dot ${dotClass()}"></span><span>${esc(a.label)}</span></div>
     <div class="sub">${sub.join(' · ')}</div>
     <div><div class="kv" style="margin-bottom:6px"><span>Input level</span><span>${S.muted ? 'muted' : 'live'}</span></div><div class="bar"><i id="lvl"></i></div></div>
     ${rows}${nextLine}</div></div>`;
@@ -111,18 +126,18 @@ window.setLevel = (v) => { const e = document.getElementById('lvl'); if (e) e.st
 
 function renderMenu(){
   const a = active();
-  let h = `<div class="wrap"><div class="panel"><div class="hd">Active: ${esc(a ? inner(a.name) : 'none')}${S.muted ? ' (muted)' : ''}</div><div class="sep"></div>`;
+  let h = `<div class="wrap"><div class="panel"><div class="hd">Active: ${esc(a ? a.label : 'none')}${S.muted ? ' (muted)' : ''}</div><div class="sep"></div>`;
   for (const d of S.devices) {
     const mark = d.id === S.defaultId ? '\u25CF' : d.available ? '\u25CB' : '\u2013';
     const st = !d.connected ? ' (not connected)' : !d.available ? ' (off)' : '';
-    h += `<div class="it ${d.available ? '' : 'gone'}" data-id="${esc(d.id)}"><span>${mark}&nbsp; ${d.rank}. ${esc(inner(d.name))}${st}</span><span class="small">\u203A</span></div>
+    h += `<div class="it ${d.available ? '' : 'gone'}" data-id="${esc(d.id)}"><span>${mark}&nbsp; ${d.rank}. ${esc(d.label)}${st}</span><span class="small">\u203A</span></div>
       <div class="acts" data-for="${esc(d.id)}"><button data-a="up" ${d.rank===1?'disabled':''}>Move up</button><button data-a="down" ${d.rank===S.devices.length?'disabled':''}>Move down</button><button data-a="use" ${d.connected?'':'disabled'}>Use now</button><button data-a="forget" ${d.connected?'disabled':''}>Forget</button></div>`;
   }
   if (!S.devices.length) h += '<div class="hd">No microphones found</div>';
   h += `<div class="sep"></div>
     <div class="it" data-a="auto">${S.auto ? '\u2713' : '\u2003'}&nbsp; Switch automatically</div>
     <div class="it" data-a="startup">${S.startup ? '\u2713' : '\u2003'}&nbsp; Start with Windows</div>
-    <div class="it" data-a="settings">Open priorities window\u2026</div>
+    <div class="it" data-a="settings">Open settings\u2026</div>
     <div class="sep"></div><div class="it" data-a="quit">Quit</div></div></div>`;
   root.innerHTML = h;
   root.querySelectorAll('.it[data-id]').forEach(el => el.onclick = () => root.querySelector(`.acts[data-for="${CSS.escape(el.dataset.id)}"]`).classList.toggle('open') || fit());
@@ -150,13 +165,14 @@ let dragId = null;
 function renderSettings(){
   const c = S.cfg;
   let h = `<div class="wrap"><div class="panel"><div class="tb" id="tb"><div style="display:flex;align-items:center;gap:10px;font-size:13px"><span class="dot"></span>Switchboard</div><div class="x" id="close">Close</div></div><div class="body">
-    <div class="hrow"><h2>Microphone priority</h2><div class="small">Drag to reorder. The first one that is really on wins.</div></div>`;
+    <div class="hrow"><h2>Microphone priority</h2><div class="small">Drag to reorder. The first one that is really on wins.</div></div>
+    <div class="opt" style="padding:0"><div class="l"><div class="a">How microphone names are shown</div><div class="b">Shorter names make the taskbar pill and menus smaller.</div></div><select id="nstyle">${[['full','Full name'],['brand','Brand only'],['model','Model only'],['custom','My own short name']].map(([k,n]) => `<option value="${k}" ${c.name_style===k?'selected':''}>${n}</option>`).join('')}</select></div>`;
   for (const d of S.devices) {
     const isAct = d.id === S.defaultId;
     const chip = isAct ? '<span class="chip on">Active</span>' : !d.connected ? '<span class="chip">Not connected</span>' : !d.available ? '<span class="chip off">Off</span>' : '<span class="chip">Standby</span>';
     const sub = d.hasPower ? 'Power detected through the dongle' : (d.connected ? 'Always on while plugged in' : 'Remembered device');
     h += `<div class="rowi ${isAct ? 'act' : ''}" draggable="true" data-id="${esc(d.id)}"><span class="grip" aria-hidden="true">\u22EE\u22EE</span><span class="n">${d.rank}</span>
-      <div class="nm"><div class="a">${esc(inner(d.name))}</div><div class="b">${sub}</div></div>
+      <div class="nm"><div class="a">${esc(d.label)}</div><div class="b">${esc(inner(d.name))} · ${sub}</div></div>${S.cfg.name_style === 'custom' ? `<input class="alias" data-alias="${esc(d.id)}" maxlength="24" placeholder="Short name" value="${esc(d.alias || '')}">` : ''}
       <label class="m"><input type="checkbox" data-sil="${esc(d.id)}" ${d.silence ? 'checked' : ''}>Detect hardware mute button</label>${chip}</div>`;
   }
   if (!S.devices.length) h += '<div class="small">No microphones found.</div>';
@@ -174,6 +190,8 @@ function renderSettings(){
   $('tb').onmousedown = (e) => { if (e.target.id !== 'close') send({c:'drag'}); };
   const bindTg = (id, k) => $(id).onclick = () => send({c:'cfg', k, v: !c[k]});
   bindTg('sil','silence_enabled'); bindTg('dk','duck_enabled'); bindTg('fbk','feedback_enabled'); bindTg('wd','widget_enabled');
+  $('nstyle').onchange = (e) => send({c:'cfg', k:'name_style', v:e.target.value});
+  root.querySelectorAll('input[data-alias]').forEach(i => i.onchange = () => send({c:'dev', id:i.dataset.alias, k:'alias', v:i.value}));
   $('key').onchange = (e) => send({c:'cfg', k:'hold_key', v:e.target.value});
   const bindSl = (id, k, label, min, max) => { const el = $(id); el.oninput = () => { el.style.setProperty('--p', (el.value-min)*100/(max-min)+'%'); $(id+'v').textContent = label(+el.value); }; el.onchange = () => send({c:'cfg', k, v:+el.value}); };
   bindSl('duck','duck_percent', v => 'Lower by ' + v + '%', 10, 95); bindSl('fb','feedback_volume', v => 'Volume ' + v + '%', 0, 100);
@@ -197,7 +215,36 @@ function fit(){
   const r = el.getBoundingClientRect(); const k = Math.ceil(r.width) + 'x' + Math.ceil(r.height);
   if (k !== lastFit) { lastFit = k; send({c:'size', w:Math.ceil(r.width), h:Math.ceil(r.height)}); }
 }
-function render(){ if (!S) return; ({card:renderCard, menu:renderMenu, settings:renderSettings})[VIEW](); }
+let M = null, mKeys = '', dragExe = null, lastSend = 0;
+function buildMixerFrame(){ if (!document.getElementById('mrows')) { root.innerHTML = '<div class="wrap"><div class="panel"><div class="mh"><b>Volume</b><span class="small">per app · changes are remembered</span></div><div id="mrows"></div><div class="mf">Saved levels are applied when an app starts playing sound.</div></div></div>'; mKeys = ''; } }
+function paintMixer(){
+  if (!M) return; buildMixerFrame();
+  const rows = document.getElementById('mrows'), keys = M.map(a => a.exe).join('|');
+  if (keys !== mKeys) {
+    mKeys = keys;
+    rows.innerHTML = M.length ? M.map(a => `<div class="app ${a.active ? '' : 'idle'}" data-exe="${esc(a.exe)}"><div class="top"><span class="nm">${esc(a.name)}</span><span class="st">${a.active ? 'playing' : 'idle'}</span></div><div class="ctl"><button class="mt"></button><input type="range" min="0" max="100"><span class="pct"></span><span class="saved" title="Click to forget the saved level">saved</span></div></div>`).join('') : '<div class="empty">No app has played sound yet.</div>';
+    rows.querySelectorAll('.app').forEach(r => {
+      const exe = r.dataset.exe, sl = r.querySelector('input'), pc = r.querySelector('.pct');
+      sl.onpointerdown = () => { dragExe = exe; };
+      sl.oninput = () => { sl.style.setProperty('--p', sl.value + '%'); pc.textContent = sl.value + '%'; const t = performance.now(); if (t - lastSend > 40) { lastSend = t; send({c:'appvol', exe, v:+sl.value}); } };
+      sl.onchange = () => { send({c:'appvol', exe, v:+sl.value, final:true}); dragExe = null; };
+      r.querySelector('.mt').onclick = () => { const on = !r.querySelector('.mt').classList.contains('on'); send({c:'appmute', exe, v:on}); };
+      r.querySelector('.saved').onclick = () => send({c:'appforget', exe});
+    });
+  }
+  rows.querySelectorAll('.app').forEach(r => {
+    const a = M.find(x => x.exe === r.dataset.exe); if (!a) return;
+    const sl = r.querySelector('input'), mt = r.querySelector('.mt');
+    if (dragExe !== a.exe) { sl.value = a.volume; sl.style.setProperty('--p', a.volume + '%'); r.querySelector('.pct').textContent = a.volume + '%'; }
+    mt.textContent = a.muted ? 'Unmute' : 'Mute'; mt.classList.toggle('on', a.muted);
+    r.querySelector('.saved').style.visibility = a.remembered ? 'visible' : 'hidden';
+    r.querySelector('.st').textContent = a.active ? 'playing' : 'idle'; r.classList.toggle('idle', !a.active);
+  });
+  fit();
+}
+window.setMixer = (a) => { M = a; paintMixer(); };
+window.addEventListener('pointerup', () => { dragExe = null; });
+function render(){ if (VIEW === 'mixer') { paintMixer(); return; } if (!S) return; ({card:renderCard, menu:renderMenu, settings:renderSettings})[VIEW](); }
 window.setState = (s) => { S = s; render(); };
 if (VIEW === 'card') { root.addEventListener('mouseenter', () => send({c:'cardHover', v:true})); document.addEventListener('mouseleave', () => send({c:'cardHover', v:false})); }
 document.addEventListener('contextmenu', e => e.preventDefault());

@@ -6,6 +6,7 @@ mod devices;
 mod engine;
 mod hotkey;
 mod log;
+mod mixer;
 mod mutewatch;
 mod presence;
 mod silence;
@@ -63,7 +64,7 @@ pub fn inner_name(n: &str) -> &str {
 
 /// Short label for the pill: whole words, at most 22 characters.
 fn pill_label(n: &str) -> String {
-    let mut words: Vec<&str> = inner_name(n).split(' ').collect();
+    let mut words: Vec<&str> = n.split(' ').collect();
     let mut s = words.join(" ");
     while s.chars().count() > 22 && words.len() > 1 {
         words.pop();
@@ -102,6 +103,7 @@ fn main() {
     let proxy = event_loop.create_proxy();
 
     hotkey::spawn(cfg.clone());
+    mixer::spawn(cfg.clone());
 
     let p = proxy.clone();
     engine::spawn(cfg.clone(), move |s| {
@@ -131,7 +133,7 @@ fn main() {
     let mut hide_card_at: Option<Instant> = None;
 
     event_loop.run(move |event, target, flow| {
-        let wake = if popups.card_open() { Duration::from_millis(60) } else { Duration::from_millis(400) };
+        let wake = if popups.card_open() { Duration::from_millis(60) } else if popups.mixer_open() { Duration::from_millis(150) } else { Duration::from_millis(400) };
         *flow = ControlFlow::WaitUntil(Instant::now() + wake);
 
         // Create the pill once the loop runs (it needs the message pump of this thread).
@@ -147,7 +149,12 @@ fn main() {
                 let state = (have && enabled)
                     .then(|| snap.devices.iter().find(|d| Some(&d.id) == snap.default_id.as_ref()))
                     .flatten()
-                    .map(|d| PillState { text: pill_label(&d.name), dot: dot_color(snap, muted), muted });
+                    .map(|d| {
+                        let cfg = cfg.lock().unwrap();
+                        let alias = cfg.devices.iter().find(|e| e.id == d.id).and_then(|e| e.alias.clone());
+                        let label = config::display_name(&d.name, alias.as_deref(), &cfg.name_style);
+                        PillState { text: pill_label(&label), dot: dot_color(snap, muted), muted }
+                    });
                 w.update(state.as_ref());
             }
         };
@@ -171,6 +178,7 @@ fn main() {
                 if popups.card_open() {
                     popups.push_level();
                 }
+                popups.push_mixer(false);
                 if now.duration_since(last_pill_tick) > Duration::from_millis(900) {
                     last_pill_tick = now;
                     let enabled = cfg.lock().unwrap().widget_enabled;
@@ -233,7 +241,9 @@ fn main() {
                 }
                 WidgetEvent::Click => {
                     popups.close(Kind::Card);
-                    popups.open_settings(target, &snap, muted);
+                    pill_hover = false;
+                    let anchor = pill.as_ref().and_then(|p| p.rect());
+                    popups.open_mixer(target, anchor);
                 }
                 WidgetEvent::RightClick => {
                     popups.close(Kind::Card);

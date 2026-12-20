@@ -22,6 +22,9 @@ pub struct DeviceEntry {
     /// buttons that Windows does not report). Needs a quiet background capture stream.
     #[serde(default, skip_serializing_if = "is_false")]
     pub detect_silence_mute: bool,
+    /// Short name chosen by the user, shown when Config::name_style is custom.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alias: Option<String>,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -39,6 +42,11 @@ pub struct Config {
     pub headsetcontrol_path: Option<String>,
     /// Priority list, best first.
     pub devices: Vec<DeviceEntry>,
+
+    /// How microphone names are shown: "full", "brand", "model" or "custom".
+    pub name_style: String,
+    /// Remembered per-app volume (percent), keyed by lower-case executable name.
+    pub app_volumes: std::collections::BTreeMap<String, u8>,
 
     /// Show the active microphone as a pill next to the notification area.
     pub widget_enabled: bool,
@@ -73,6 +81,8 @@ impl Default for Config {
             poll_ms: 500,
             headsetcontrol_path: None,
             devices: Vec::new(),
+            name_style: "full".into(),
+            app_volumes: Default::default(),
             widget_enabled: true,
             silence_enabled: true,
             hold_key: "RightCtrl".into(),
@@ -84,6 +94,29 @@ impl Default for Config {
             feedback_enabled: true,
             feedback_volume: 30,
         }
+    }
+}
+
+/// "Microphone (Razer Seiren V3 Mini)" -> "Razer Seiren V3 Mini".
+pub fn inner_name(n: &str) -> &str {
+    n.rfind('(').and_then(|i| n[i + 1..].strip_suffix(')')).unwrap_or(n)
+}
+
+/// The name to show for a microphone, following the user's chosen style.
+pub fn display_name(full: &str, alias: Option<&str>, style: &str) -> String {
+    let inner = inner_name(full).trim();
+    let (brand, model) = match inner.split_once(' ') {
+        Some((b, m)) => (b, m.trim()),
+        None => (inner, inner),
+    };
+    match style {
+        "brand" => brand.to_string(),
+        "model" => model.to_string(),
+        "custom" => match alias.map(str::trim).filter(|a| !a.is_empty()) {
+            Some(a) => a.to_string(),
+            None => model.to_string(),
+        },
+        _ => inner.to_string(),
     }
 }
 

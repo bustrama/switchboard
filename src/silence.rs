@@ -58,7 +58,7 @@ fn enumerator() -> windows::core::Result<IMMDeviceEnumerator> {
 }
 
 /// Lower-case executable name of a process id ("discord.exe"), if it can be read.
-fn process_name(pid: u32) -> Option<String> {
+pub(crate) fn process_name(pid: u32) -> Option<String> {
     unsafe {
         let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
         let mut buf = [0u16; 520];
@@ -73,16 +73,16 @@ fn process_name(pid: u32) -> Option<String> {
     }
 }
 
-struct Session {
-    endpoint_id: String,
-    instance_id: String,
-    pid: u32,
-    active: bool,
-    vol: ISimpleAudioVolume,
+pub(crate) struct Session {
+    pub endpoint_id: String,
+    pub instance_id: String,
+    pub pid: u32,
+    pub active: bool,
+    pub vol: ISimpleAudioVolume,
 }
 
 /// All audio sessions on the active endpoints of one flow (capture or render).
-fn sessions(render: bool) -> Vec<Session> {
+pub(crate) fn sessions(render: bool) -> Vec<Session> {
     let mut out = Vec::new();
     let Ok(en) = enumerator() else { return out };
     let flow = if render { eRender } else { eCapture };
@@ -126,6 +126,7 @@ impl Silencer {
         if self.active {
             return;
         }
+        crate::mixer::HOLDING.store(true, std::sync::atomic::Ordering::Relaxed);
         self.active = true;
         let me = std::process::id();
         if cfg.silence_enabled {
@@ -198,6 +199,7 @@ impl Silencer {
         }
         self.active = false;
         let _ = std::fs::remove_file(state_path());
+        crate::mixer::HOLDING.store(false, std::sync::atomic::Ordering::Relaxed);
     }
 
     fn persist(&self) {
