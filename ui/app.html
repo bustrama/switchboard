@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Switchboard</title>
+<style>
+:root{--bg:#15171b;--panel:#1f2227;--card:#23262b;--row:#252930;--row2:#2a2e34;--hover:#2d3137;--line:#363a41;--text:#e8eaed;--muted:#9aa0a6;--green:#2ecc71;--cyan:#4cc9f0;--red:#ff6b6b}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--card);color:var(--text);font-family:'Segoe UI Variable','Segoe UI',system-ui,sans-serif;font-size:14px;overflow:hidden;user-select:none;-webkit-user-select:none;cursor:default}
+.wrap{padding:0}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--green);flex:none}
+.dot.cyan{background:var(--cyan)}.dot.red{background:var(--red)}.dot.grey{background:#6b7178}
+.small{font-size:13px;color:var(--muted)}
+.panel{background:var(--card)}
+
+/* hover card */
+#card .panel{width:376px;padding:18px;display:flex;flex-direction:column;gap:14px}
+#card .t{display:flex;align-items:center;gap:10px;font-size:16px;font-weight:600}
+#card .sub{font-size:13px;color:var(--muted);margin-top:-6px}
+#card .bar{height:8px;border-radius:4px;background:#2f3338;overflow:hidden}
+#card .bar i{display:block;height:100%;width:0;background:var(--green);transition:width .08s linear}
+#card .kv{display:flex;justify-content:space-between;font-size:13px;gap:16px}
+#card .kv span:first-child{color:var(--muted)}
+#card .next{border-top:1px solid var(--line);padding-top:12px;font-size:13px;color:var(--muted)}
+#card .next b{font-weight:400;color:var(--text)}
+
+/* tray menu */
+#menu .panel{width:340px;padding:6px;font-size:13px}
+#menu .it{padding:8px 12px;border-radius:6px;display:flex;justify-content:space-between;align-items:center;cursor:default}
+#menu .it:hover{background:var(--hover)}
+#menu .hd{padding:8px 12px;color:var(--muted)}
+#menu .sep{height:1px;background:var(--line);margin:4px 6px}
+#menu .acts{display:none;padding:2px 8px 6px 28px;gap:6px;flex-wrap:wrap}
+#menu .acts.open{display:flex}
+#menu .acts button{background:#30343a;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:4px 10px;font:inherit;font-size:12px;cursor:default}
+#menu .acts button:hover:not(:disabled){background:#3a3f46}
+#menu .acts button:disabled{opacity:.4}
+#menu .gone{color:var(--muted)}
+
+/* settings window */
+#settings .panel{width:880px;background:var(--panel);overflow:hidden}
+#settings .tb{height:44px;display:flex;align-items:center;justify-content:space-between;padding:0 16px;background:var(--card);border-bottom:1px solid var(--line)}
+#settings .tb .x{color:var(--muted);font-size:13px;cursor:default;padding:6px 8px;border-radius:6px}
+#settings .tb .x:hover{background:#30343a;color:var(--text)}
+#settings .body{padding:24px 28px;display:flex;flex-direction:column;gap:14px}
+#settings h2{margin:0;font-size:18px;font-weight:600}
+#settings .hrow{display:flex;justify-content:space-between;align-items:baseline}
+.rowi{display:flex;align-items:center;gap:14px;padding:12px 14px;border-radius:10px;background:var(--row);border:1px solid var(--line)}
+.rowi.act{background:var(--row2);border-color:var(--green)}
+.rowi.over{outline:2px dashed var(--green);outline-offset:2px}
+.rowi .grip{color:var(--muted);font-size:16px;cursor:grab;letter-spacing:-3px}
+.rowi .n{width:24px;font-size:15px;color:var(--muted)}
+.rowi .nm{flex:1;display:flex;flex-direction:column;gap:2px}
+.rowi .nm .a{font-size:15px}.rowi .nm .b{font-size:12px;color:var(--muted)}
+.chip{font-size:12px;padding:4px 10px;border-radius:12px;background:#2f3338;color:#c4c7cc}
+.chip.on{background:#17361f;color:#7ee0a0}.chip.off{background:#3a2e1e;color:#e0b97e}
+.rowi label.m{font-size:12px;color:var(--muted);display:flex;gap:6px;align-items:center}
+.line{height:1px;background:var(--line);margin:8px 0}
+.opt{display:flex;align-items:center;gap:16px;padding:6px 0}
+.opt .l{flex:1;display:flex;flex-direction:column;gap:2px}.opt .l .a{font-size:15px}.opt .l .b{font-size:12px;color:var(--muted)}
+.opt .l b{color:var(--text);font-weight:600}
+.tg{width:42px;height:24px;border-radius:12px;background:#4a4f57;position:relative;flex:none;cursor:default;transition:background .12s}
+.tg i{position:absolute;left:3px;top:3px;width:18px;height:18px;border-radius:50%;background:#0f1a12;transition:left .12s}
+.tg.on{background:var(--green)}.tg.on i{left:21px}
+.sl{width:200px;display:flex;flex-direction:column;gap:4px}
+.sl .v{font-size:12px;color:var(--muted);text-align:right}
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:6px;border-radius:3px;background:linear-gradient(to right,var(--green) var(--p,50%),#363a41 var(--p,50%));outline:none;margin:0}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;border-radius:50%;background:#e8eaed;border:0}
+select{background:#30343a;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:3px 6px;font:inherit;font-size:12px}
+.foot{display:flex;justify-content:space-between;align-items:center;font-size:13px;color:var(--muted)}
+.foot .lk{cursor:default;padding:3px 6px;border-radius:5px}.foot .lk:hover{background:#30343a;color:var(--text)}
+.dim{opacity:.45;pointer-events:none}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script>
+const VIEW = window.__VIEW || location.hash.slice(1) || 'card';
+document.getElementById('root').id = VIEW; if (VIEW==='settings') { document.documentElement.style.background='#1f2227'; document.body.style.background='#1f2227'; }
+const root = document.getElementById(VIEW);
+let S = null;
+const send = (o) => window.ipc.postMessage(JSON.stringify(o));
+const esc = (s) => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const inner = (n) => { const m = /\(([^)]+)\)\s*$/.exec(n); return m ? m[1] : n; };
+function short(n){ let s = inner(n); const w = s.split(' '); while (s.length > 22 && w.length > 1) { w.pop(); s = w.join(' '); } return s; }
+const keyNames = {RightCtrl:'Right Ctrl',LeftCtrl:'Left Ctrl',RightAlt:'Right Alt',RightShift:'Right Shift',CapsLock:'Caps Lock'};
+for (let i = 13; i <= 24; i++) keyNames['F'+i] = 'F'+i;
+
+function active(){ return S.devices.find(d => d.id === S.defaultId); }
+function dotClass(){ const a = active(); if (S.muted) return 'red'; if (!a) return 'grey'; return a.rank === 1 ? '' : 'cyan'; }
+
+function renderCard(){
+  const a = active();
+  if (!a) { root.innerHTML = '<div class="wrap"><div class="panel" style="padding:18px"><div class="t">No microphone</div></div></div>'; return; }
+  const sub = ['Priority ' + a.rank];
+  if (a.hasPower) sub.push('headset is on');
+  sub.push(S.muted ? 'muted' : 'default for all roles');
+  const next = S.devices.filter(d => d.rank > a.rank && d.available)[0];
+  let rows = '';
+  if (a.battery != null) rows += `<div class="kv"><span>Headset battery</span><span>${a.battery}%</span></div>`;
+  if (S.lastSwitch && S.lastSwitch[1] === a.id) rows += `<div class="kv"><span>Switched here</span><span>${esc(S.lastSwitch[0])}</span></div>`;
+  const nextLine = next ? `<div class="next">${a.hasPower ? 'Next if headset turns off' : 'Next in line'}: <b>${esc(short(next.name))}</b></div>` : '';
+  root.innerHTML = `<div class="wrap"><div class="panel" style="width:376px;padding:18px;display:flex;flex-direction:column;gap:14px">
+    <div class="t"><span class="dot ${dotClass()}"></span><span>${esc(inner(a.name))}</span></div>
+    <div class="sub">${sub.join(' · ')}</div>
+    <div><div class="kv" style="margin-bottom:6px"><span>Input level</span><span>${S.muted ? 'muted' : 'live'}</span></div><div class="bar"><i id="lvl"></i></div></div>
+    ${rows}${nextLine}</div></div>`;
+  fit();
+}
+window.setLevel = (v) => { const e = document.getElementById('lvl'); if (e) e.style.width = Math.min(100, Math.round(Math.sqrt(v) * 100)) + '%'; };
+
+function renderMenu(){
+  const a = active();
+  let h = `<div class="wrap"><div class="panel"><div class="hd">Active: ${esc(a ? inner(a.name) : 'none')}${S.muted ? ' (muted)' : ''}</div><div class="sep"></div>`;
+  for (const d of S.devices) {
+    const mark = d.id === S.defaultId ? '\u25CF' : d.available ? '\u25CB' : '\u2013';
+    const st = !d.connected ? ' (not connected)' : !d.available ? ' (off)' : '';
+    h += `<div class="it ${d.available ? '' : 'gone'}" data-id="${esc(d.id)}"><span>${mark}&nbsp; ${d.rank}. ${esc(inner(d.name))}${st}</span><span class="small">\u203A</span></div>
+      <div class="acts" data-for="${esc(d.id)}"><button data-a="up" ${d.rank===1?'disabled':''}>Move up</button><button data-a="down" ${d.rank===S.devices.length?'disabled':''}>Move down</button><button data-a="use" ${d.connected?'':'disabled'}>Use now</button><button data-a="forget" ${d.connected?'disabled':''}>Forget</button></div>`;
+  }
+  if (!S.devices.length) h += '<div class="hd">No microphones found</div>';
+  h += `<div class="sep"></div>
+    <div class="it" data-a="auto">${S.auto ? '\u2713' : '\u2003'}&nbsp; Switch automatically</div>
+    <div class="it" data-a="startup">${S.startup ? '\u2713' : '\u2003'}&nbsp; Start with Windows</div>
+    <div class="it" data-a="settings">Open priorities window\u2026</div>
+    <div class="sep"></div><div class="it" data-a="quit">Quit</div></div></div>`;
+  root.innerHTML = h;
+  root.querySelectorAll('.it[data-id]').forEach(el => el.onclick = () => root.querySelector(`.acts[data-for="${CSS.escape(el.dataset.id)}"]`).classList.toggle('open') || fit());
+  root.querySelectorAll('.acts button').forEach(b => b.onclick = () => {
+    const id = b.parentElement.dataset.for, ids = S.devices.map(d => d.id), i = ids.indexOf(id);
+    if (b.dataset.a === 'up' && i > 0) { ids.splice(i-1, 0, ids.splice(i,1)[0]); send({c:'reorder', ids}); }
+    else if (b.dataset.a === 'down' && i < ids.length-1) { ids.splice(i+1, 0, ids.splice(i,1)[0]); send({c:'reorder', ids}); }
+    else if (b.dataset.a === 'use') { send({c:'use', id}); }
+    else if (b.dataset.a === 'forget') { send({c:'forget', id}); }
+  });
+  root.querySelectorAll('.it[data-a]').forEach(el => el.onclick = () => {
+    const a = el.dataset.a;
+    if (a === 'auto') send({c:'cfg', k:'auto_switch', v:!S.auto});
+    else if (a === 'startup') send({c:'startup', v:!S.startup});
+    else if (a === 'settings') send({c:'openSettings'});
+    else if (a === 'quit') send({c:'quit'});
+  });
+  fit();
+}
+
+function tg(on, id){ return `<div class="tg ${on?'on':''}" id="${id}" role="switch" aria-checked="${on}"><i></i></div>`; }
+function slider(id, v, min, max, label){ return `<div class="sl"><input type="range" id="${id}" min="${min}" max="${max}" value="${v}" style="--p:${(v-min)*100/(max-min)}%"><div class="v" id="${id}v">${label(v)}</div></div>`; }
+
+let dragId = null;
+function renderSettings(){
+  const c = S.cfg;
+  let h = `<div class="wrap"><div class="panel"><div class="tb" id="tb"><div style="display:flex;align-items:center;gap:10px;font-size:13px"><span class="dot"></span>Switchboard</div><div class="x" id="close">Close</div></div><div class="body">
+    <div class="hrow"><h2>Microphone priority</h2><div class="small">Drag to reorder. The first one that is really on wins.</div></div>`;
+  for (const d of S.devices) {
+    const isAct = d.id === S.defaultId;
+    const chip = isAct ? '<span class="chip on">Active</span>' : !d.connected ? '<span class="chip">Not connected</span>' : !d.available ? '<span class="chip off">Off</span>' : '<span class="chip">Standby</span>';
+    const sub = d.hasPower ? 'Power detected through the dongle' : (d.connected ? 'Always on while plugged in' : 'Remembered device');
+    h += `<div class="rowi ${isAct ? 'act' : ''}" draggable="true" data-id="${esc(d.id)}"><span class="grip" aria-hidden="true">\u22EE\u22EE</span><span class="n">${d.rank}</span>
+      <div class="nm"><div class="a">${esc(inner(d.name))}</div><div class="b">${sub}</div></div>
+      <label class="m"><input type="checkbox" data-sil="${esc(d.id)}" ${d.silence ? 'checked' : ''}>Detect hardware mute button</label>${chip}</div>`;
+  }
+  if (!S.devices.length) h += '<div class="small">No microphones found.</div>';
+  h += `<div class="line"></div><h2>While I hold a key</h2>
+    <div class="opt"><div class="l"><div class="a">Silence the mic for other apps</div><div class="b">Hold <select id="key">${Object.entries(keyNames).map(([k,n]) => `<option value="${k}" ${c.hold_key===k?'selected':''}>${n}</option>`).join('')}</select> to dictate without a call hearing you. Apps already using the mic are muted; the app you dictate into keeps hearing you.</div></div>${tg(c.silence_enabled,'sil')}</div>
+    <div class="opt"><div class="l"><div class="a">Lower music and other sound</div><div class="b">Fades back when you let go. Voice chat apps stay untouched.</div></div>${slider('duck', c.duck_percent, 10, 95, v => 'Lower by ' + v + '%')}${tg(c.duck_enabled,'dk')}</div>
+    <div class="opt"><div class="l"><div class="a">Play a soft sound when muted or unmuted</div><div class="b">Two different tones. The taskbar widget turns red while muted.</div></div>${slider('fb', c.feedback_volume, 0, 100, v => 'Volume ' + v + '%')}${tg(c.feedback_enabled,'fbk')}</div>
+    <div class="opt"><div class="l"><div class="a">Show the active microphone on the taskbar</div><div class="b">A small pill next to the notification area. Hover for details.</div></div>${tg(c.widget_enabled,'wd')}</div>
+    <div class="line"></div>
+    <div class="foot"><span style="display:flex;gap:6px;align-items:center"><span class="lk" id="auto">${S.auto ? '\u2713' : '\u2003'} Switch automatically</span><span class="lk" id="startup">${S.startup ? '\u2713' : '\u2003'} Start with Windows</span><span class="lk" id="folder">Open settings folder</span></span><span>v${esc(S.version)}</span></div>
+    </div></div></div>`;
+  root.innerHTML = h;
+  const $ = (i) => document.getElementById(i);
+  $('close').onclick = () => send({c:'close'});
+  $('tb').onmousedown = (e) => { if (e.target.id !== 'close') send({c:'drag'}); };
+  const bindTg = (id, k) => $(id).onclick = () => send({c:'cfg', k, v: !c[k]});
+  bindTg('sil','silence_enabled'); bindTg('dk','duck_enabled'); bindTg('fbk','feedback_enabled'); bindTg('wd','widget_enabled');
+  $('key').onchange = (e) => send({c:'cfg', k:'hold_key', v:e.target.value});
+  const bindSl = (id, k, label, min, max) => { const el = $(id); el.oninput = () => { el.style.setProperty('--p', (el.value-min)*100/(max-min)+'%'); $(id+'v').textContent = label(+el.value); }; el.onchange = () => send({c:'cfg', k, v:+el.value}); };
+  bindSl('duck','duck_percent', v => 'Lower by ' + v + '%', 10, 95); bindSl('fb','feedback_volume', v => 'Volume ' + v + '%', 0, 100);
+  $('auto').onclick = () => send({c:'cfg', k:'auto_switch', v:!S.auto});
+  $('startup').onclick = () => send({c:'startup', v:!S.startup});
+  $('folder').onclick = () => send({c:'folder'});
+  root.querySelectorAll('input[data-sil]').forEach(i => i.onchange = () => send({c:'dev', id:i.dataset.sil, k:'detect_silence_mute', v:i.checked}));
+  root.querySelectorAll('.rowi').forEach(r => {
+    r.ondragstart = (e) => { dragId = r.dataset.id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', dragId); };
+    r.ondragover = (e) => { e.preventDefault(); r.classList.add('over'); };
+    r.ondragleave = () => r.classList.remove('over');
+    r.ondrop = (e) => { e.preventDefault(); r.classList.remove('over'); if (!dragId || dragId === r.dataset.id) return;
+      const ids = S.devices.map(d => d.id); ids.splice(ids.indexOf(dragId), 1); ids.splice(ids.indexOf(r.dataset.id), 0, dragId); send({c:'reorder', ids}); dragId = null; };
+  });
+  fit();
+}
+
+let lastFit = '';
+function fit(){
+  const w0 = root.firstElementChild; if (!w0) return; const el = w0.firstElementChild || w0;
+  const r = el.getBoundingClientRect(); const k = Math.ceil(r.width) + 'x' + Math.ceil(r.height);
+  if (k !== lastFit) { lastFit = k; send({c:'size', w:Math.ceil(r.width), h:Math.ceil(r.height)}); }
+}
+function render(){ if (!S) return; ({card:renderCard, menu:renderMenu, settings:renderSettings})[VIEW](); }
+window.setState = (s) => { S = s; render(); };
+if (VIEW === 'card') { root.addEventListener('mouseenter', () => send({c:'cardHover', v:true})); document.addEventListener('mouseleave', () => send({c:'cardHover', v:false})); }
+document.addEventListener('contextmenu', e => e.preventDefault());
+document.addEventListener('keydown', e => { if (e.key === 'Escape') send({c:'close'}); });
+send({c:'ready'});
+</script>
+</body>
+</html>

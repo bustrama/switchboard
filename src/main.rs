@@ -6,17 +6,23 @@ mod devices;
 mod engine;
 mod hotkey;
 mod log;
+mod mutewatch;
 mod presence;
 mod silence;
+mod ui;
 mod util;
+mod widget;
 
-use std::sync::{Arc, Mutex};
-
-use tao::event_loop::{ControlFlow, EventLoopBuilder};
-use tray_icon::{
-    Icon, TrayIcon, TrayIconBuilder,
-    menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu},
+use std::{
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
 };
+
+use tao::{
+    event::{Event, WindowEvent},
+    event_loop::{ControlFlow, EventLoopBuilder},
+};
+use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use windows::{
     Win32::{Foundation::GetLastError, System::Threading::CreateMutexW},
     core::w,
@@ -24,10 +30,15 @@ use windows::{
 
 use config::Config;
 use engine::Snapshot;
+use ui::{Kind, Popups};
+use widget::{PillState, Widget, WidgetEvent};
 
-enum UserEvent {
+pub enum UserEvent {
     State(Snapshot),
-    Menu(MenuEvent),
+    Muted(bool),
+    Ipc(Kind, String),
+    Pill(WidgetEvent),
+    Tray(TrayIconEvent),
 }
 
 fn make_icon(rgb: [u8; 3]) -> Icon {
@@ -45,51 +56,31 @@ fn make_icon(rgb: [u8; 3]) -> Icon {
     Icon::from_rgba(px, N, N).expect("icon")
 }
 
-fn build_menu(snap: &Snapshot) -> Menu {
-    let menu = Menu::new();
-    let active = snap
-        .devices
-        .iter()
-        .find(|r| Some(&r.id) == snap.default_id.as_ref())
-        .map(|r| r.name.as_str())
-        .unwrap_or("none");
-    let _ = menu.append(&MenuItem::with_id("noop", format!("Active: {active}"), false, None));
-    let _ = menu.append(&PredefinedMenuItem::separator());
+/// Inner part of a Windows friendly name: "Microphone (Razer Seiren V3 Mini)" -> "Razer Seiren V3 Mini".
+pub fn inner_name(n: &str) -> &str {
+    n.rfind('(').and_then(|i| n[i + 1..].strip_suffix(')')).unwrap_or(n)
+}
 
-    let n = snap.devices.len();
-    for (i, r) in snap.devices.iter().enumerate() {
-        let mark = if Some(&r.id) == snap.default_id.as_ref() {
-            "\u{25CF}"
-        } else if r.available {
-            "\u{25CB}"
-        } else {
-            "\u{2013}"
-        };
-        let status = if !r.connected {
-            " (not connected)"
-        } else if !r.available {
-            " (off)"
-        } else {
-            ""
-        };
-        let sub = Submenu::new(format!("{mark}  {}. {}{status}", i + 1, r.name), true);
-        let _ = sub.append(&MenuItem::with_id(format!("up:{i}"), "Move up", i > 0, None));
-        let _ = sub.append(&MenuItem::with_id(format!("down:{i}"), "Move down", i + 1 < n, None));
-        let _ = sub.append(&MenuItem::with_id(format!("use:{i}"), "Use now", r.connected, None));
-        let _ = sub.append(&MenuItem::with_id(format!("forget:{i}"), "Forget", !r.connected, None));
-        let _ = menu.append(&sub);
+/// Short label for the pill: whole words, at most 22 characters.
+fn pill_label(n: &str) -> String {
+    let mut words: Vec<&str> = inner_name(n).split(' ').collect();
+    let mut s = words.join(" ");
+    while s.chars().count() > 22 && words.len() > 1 {
+        words.pop();
+        s = words.join(" ");
     }
-    if n == 0 {
-        let _ = menu.append(&MenuItem::with_id("noop2", "No microphones found", false, None));
-    }
-    let _ = menu.append(&PredefinedMenuItem::separator());
+    s
+}
 
-    let _ = menu.append(&CheckMenuItem::with_id("auto", "Switch automatically", true, snap.auto_switch, None));
-    let _ = menu.append(&CheckMenuItem::with_id("startup", "Start with Windows", true, autostart::is_enabled(), None));
-    let _ = menu.append(&MenuItem::with_id("folder", "Open settings folder", true, None));
-    let _ = menu.append(&PredefinedMenuItem::separator());
-    let _ = menu.append(&MenuItem::with_id("quit", "Quit", true, None));
-    menu
+fn dot_color(snap: &Snapshot, muted: bool) -> [u8; 3] {
+    if muted {
+        return [0xff, 0x6b, 0x6b];
+    }
+    match snap.devices.iter().position(|d| Some(&d.id) == snap.default_id.as_ref()) {
+        Some(0) => [0x2e, 0xcc, 0x71],
+        Some(_) => [0x4c, 0xc9, 0xf0],
+        None => [0x6b, 0x71, 0x78],
+    }
 }
 
 fn main() {
@@ -100,16 +91,11 @@ fn main() {
             return; // ERROR_ALREADY_EXISTS
         }
     }
-
     silence::restore_leftovers();
+
     let cfg: engine::Shared = Arc::new(Mutex::new(Config::load()));
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
-
-    let p = proxy.clone();
-    MenuEvent::set_event_handler(Some(Arc::new(move |e| {
-        let _ = p.send_event(UserEvent::Menu(e));
-    })));
 
     hotkey::spawn(cfg.clone());
 
@@ -117,26 +103,91 @@ fn main() {
     engine::spawn(cfg.clone(), move |s| {
         let _ = p.send_event(UserEvent::State(s));
     });
+    let p = proxy.clone();
+    mutewatch::spawn(cfg.clone(), move |m| {
+        let _ = p.send_event(UserEvent::Muted(m));
+    });
+
+    let p = proxy.clone();
+    TrayIconEvent::set_event_handler(Some(move |e| {
+        let _ = p.send_event(UserEvent::Tray(e));
+    }));
 
     let mut tray: Option<TrayIcon> = None;
-    let mut last = Snapshot::default();
+    let mut pill: Option<Widget> = None;
+    let mut popups = Popups::new(proxy.clone(), cfg.clone());
+    let mut snap = Snapshot::default();
+    let mut muted = false;
+    let mut have_state = false;
+    let mut last_pill_tick = Instant::now() - Duration::from_secs(5);
 
-    event_loop.run(move |event, _, flow| {
-        *flow = ControlFlow::Wait;
-        let tao::event::Event::UserEvent(ev) = event else { return };
-        match ev {
-            UserEvent::State(snap) => {
-                let icon = make_icon(if snap.auto_switch { [0x2e, 0xcc, 0x71] } else { [0x95, 0xa5, 0xa6] });
-                let tip = format!("Switchboard \u{2013} mic: {}", snap
-                    .devices
-                    .iter()
-                    .find(|r| Some(&r.id) == snap.default_id.as_ref())
-                    .map(|r| r.name.as_str())
-                    .unwrap_or("none"));
+    // Hover bookkeeping for the details card.
+    let mut pill_hover = false;
+    let mut show_card_at: Option<Instant> = None;
+    let mut hide_card_at: Option<Instant> = None;
+
+    event_loop.run(move |event, target, flow| {
+        let wake = if popups.card_open() { Duration::from_millis(60) } else { Duration::from_millis(400) };
+        *flow = ControlFlow::WaitUntil(Instant::now() + wake);
+
+        // Create the pill once the loop runs (it needs the message pump of this thread).
+        if pill.is_none() {
+            let p = proxy.clone();
+            pill = Widget::new(move |e| {
+                let _ = p.send_event(UserEvent::Pill(e));
+            });
+        }
+
+        let refresh_pill = |pill: &mut Option<Widget>, snap: &Snapshot, muted: bool, have: bool, enabled: bool| {
+            if let Some(w) = pill {
+                let state = (have && enabled)
+                    .then(|| snap.devices.iter().find(|d| Some(&d.id) == snap.default_id.as_ref()))
+                    .flatten()
+                    .map(|d| PillState { text: pill_label(&d.name), dot: dot_color(snap, muted), muted });
+                w.update(state.as_ref());
+            }
+        };
+
+        match event {
+            Event::NewEvents(_) | Event::MainEventsCleared => {
+                let now = Instant::now();
+                if show_card_at.is_some_and(|t| now >= t) {
+                    show_card_at = None;
+                    if pill_hover && !popups.card_open() {
+                        let anchor = pill.as_ref().and_then(|p| p.rect());
+                        popups.open_card(target, anchor, &snap, muted);
+                    }
+                }
+                if hide_card_at.is_some_and(|t| now >= t) {
+                    hide_card_at = None;
+                    if !pill_hover && !popups.card_hover() {
+                        popups.close(Kind::Card);
+                    }
+                }
+                if popups.card_open() {
+                    popups.push_level();
+                }
+                if now.duration_since(last_pill_tick) > Duration::from_millis(900) {
+                    last_pill_tick = now;
+                    let enabled = cfg.lock().unwrap().widget_enabled;
+                    refresh_pill(&mut pill, &snap, muted, have_state, enabled);
+                }
+            }
+            Event::UserEvent(UserEvent::State(s)) => {
+                snap = s;
+                have_state = true;
+                let icon = make_icon(dot_color(&snap, muted));
+                let tip = format!(
+                    "Switchboard - mic: {}",
+                    snap.devices
+                        .iter()
+                        .find(|r| Some(&r.id) == snap.default_id.as_ref())
+                        .map(|r| inner_name(&r.name))
+                        .unwrap_or("none")
+                );
                 match &tray {
                     None => {
                         tray = TrayIconBuilder::new()
-                            .with_menu(Box::new(build_menu(&snap)))
                             .with_tooltip(tip)
                             .with_icon(icon)
                             .build()
@@ -144,59 +195,87 @@ fn main() {
                             .ok();
                     }
                     Some(t) => {
-                        t.set_menu(Some(Box::new(build_menu(&snap))));
                         let _ = t.set_tooltip(Some(tip));
                         let _ = t.set_icon(Some(icon));
                     }
                 }
-                last = snap;
+                let enabled = cfg.lock().unwrap().widget_enabled;
+                refresh_pill(&mut pill, &snap, muted, have_state, enabled);
+                popups.push_state(&snap, muted);
             }
-            UserEvent::Menu(e) => {
-                let id = e.id.0.as_str();
-                let mut c = cfg.lock().unwrap();
-                let index = |prefix: &str| id.strip_prefix(prefix).and_then(|n| n.parse::<usize>().ok());
-                if let Some(i) = index("up:") {
-                    // Rows mirror cfg.devices one-to-one.
-                    if i > 0 && i < c.devices.len() {
-                        c.devices.swap(i, i - 1);
+            Event::UserEvent(UserEvent::Muted(m)) => {
+                muted = m;
+                if let Some(t) = &tray {
+                    let _ = t.set_icon(Some(make_icon(dot_color(&snap, muted))));
+                }
+                let enabled = cfg.lock().unwrap().widget_enabled;
+                refresh_pill(&mut pill, &snap, muted, have_state, enabled);
+                popups.push_state(&snap, muted);
+            }
+            Event::UserEvent(UserEvent::Pill(e)) => match e {
+                WidgetEvent::HoverStart => {
+                    if !pill_hover {
+                        pill_hover = true;
+                        hide_card_at = None;
+                        if !popups.card_open() {
+                            show_card_at = Some(Instant::now() + Duration::from_millis(250));
+                        }
                     }
-                } else if let Some(i) = index("down:") {
-                    if i + 1 < c.devices.len() {
-                        c.devices.swap(i, i + 1);
+                }
+                WidgetEvent::HoverEnd => {
+                    pill_hover = false;
+                    show_card_at = None;
+                    hide_card_at = Some(Instant::now() + Duration::from_millis(350));
+                }
+                WidgetEvent::Click => {
+                    popups.close(Kind::Card);
+                    popups.open_settings(target, &snap, muted);
+                }
+                WidgetEvent::RightClick => {
+                    popups.close(Kind::Card);
+                    let anchor = pill.as_ref().and_then(|p| p.rect());
+                    popups.open_menu(target, anchor, &snap, muted);
+                }
+            },
+            Event::UserEvent(UserEvent::Tray(e)) => {
+                if let TrayIconEvent::Click { rect, button, button_state: MouseButtonState::Up, .. } = e {
+                    let anchor = Some(windows::Win32::Foundation::RECT {
+                        left: rect.position.x as i32,
+                        top: rect.position.y as i32,
+                        right: (rect.position.x + rect.size.width as f64) as i32,
+                        bottom: (rect.position.y + rect.size.height as f64) as i32,
+                    });
+                    match button {
+                        MouseButton::Left => popups.open_settings(target, &snap, muted),
+                        MouseButton::Right => popups.open_menu(target, anchor, &snap, muted),
+                        _ => {}
                     }
-                } else if let Some(i) = index("forget:") {
-                    if i < c.devices.len() {
-                        c.devices.remove(i);
-                    }
-                } else if let Some(i) = index("use:") {
-                    if let Some(d) = c.devices.get(i) {
-                        let _ = devices::set_default_capture(&d.id);
-                    }
-                } else if id == "auto" {
-                    c.auto_switch = !c.auto_switch;
-                } else if id == "startup" {
-                    autostart::set_enabled(!autostart::is_enabled());
-                } else if id == "folder" {
-                    let _ = std::process::Command::new("explorer").arg(config::dir()).spawn();
-                } else if id == "quit" {
+                }
+            }
+            Event::UserEvent(UserEvent::Ipc(kind, body)) => {
+                let outcome = popups.handle_ipc(kind, &body, target, &snap, muted);
+                if outcome.quit {
                     *flow = ControlFlow::Exit;
                 }
-                c.save();
-                drop(c);
-                // Repaint right away with the new order; the worker refreshes live state next tick.
-                if let Some(t) = &tray {
-                    let cfg_now = cfg.lock().unwrap();
-                    let mut snap = last.clone();
-                    snap.auto_switch = cfg_now.auto_switch;
-                    snap.devices = cfg_now
-                        .devices
-                        .iter()
-                        .filter_map(|d| snap.devices.iter().find(|r| r.id == d.id).cloned())
-                        .collect();
-                    t.set_menu(Some(Box::new(build_menu(&snap))));
-                    last = snap;
+                if outcome.card_hover_changed {
+                    if popups.card_hover() {
+                        hide_card_at = None;
+                    } else {
+                        hide_card_at = Some(Instant::now() + Duration::from_millis(250));
+                    }
+                }
+                if outcome.cfg_changed {
+                    let enabled = cfg.lock().unwrap().widget_enabled;
+                    refresh_pill(&mut pill, &snap, muted, have_state, enabled);
                 }
             }
+            Event::WindowEvent { window_id, event: WindowEvent::Focused(false), .. } => {
+                popups.focus_lost(window_id);
+            }
+            Event::WindowEvent { window_id, event: WindowEvent::CloseRequested, .. } => {
+                popups.close_window(window_id);
+            }
+            _ => {}
         }
     });
 }

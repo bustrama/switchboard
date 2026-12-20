@@ -1,0 +1,368 @@
+//! Popup windows (details card, tray menu, settings): borderless tao windows hosting a WebView2
+//! page. They are created when needed and destroyed when closed, so an idle Switchboard keeps no
+//! web engine alive.
+
+use std::sync::atomic::Ordering;
+
+use serde_json::{Value, json};
+use tao::{
+    dpi::{LogicalSize, PhysicalPosition},
+    event_loop::{EventLoopProxy, EventLoopWindowTarget},
+    platform::windows::WindowBuilderExtWindows,
+    window::{Window, WindowBuilder, WindowId},
+};
+use windows::Win32::Foundation::RECT;
+use wry::{WebContext, WebView, WebViewBuilder};
+
+use crate::{UserEvent, autostart, config, devices, engine::{Shared, Snapshot}, mutewatch};
+
+const HTML: &str = include_str!("../ui/app.html");
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    Card,
+    Menu,
+    Settings,
+}
+
+impl Kind {
+    fn name(self) -> &'static str {
+        match self {
+            Kind::Card => "card",
+            Kind::Menu => "menu",
+            Kind::Settings => "settings",
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct Outcome {
+    pub quit: bool,
+    pub card_hover_changed: bool,
+    pub cfg_changed: bool,
+}
+
+struct Pop {
+    window: Window,
+    webview: WebView,
+    sized: bool,
+    anchor: Option<RECT>,
+}
+
+pub struct Popups {
+    proxy: EventLoopProxy<UserEvent>,
+    cfg: Shared,
+    ctx: WebContext,
+    card: Option<Pop>,
+    menu: Option<Pop>,
+    settings: Option<Pop>,
+    card_hover: bool,
+}
+
+impl Popups {
+    pub fn new(proxy: EventLoopProxy<UserEvent>, cfg: Shared) -> Self {
+        let dir = std::env::var_os("LOCALAPPDATA")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir)
+            .join("Switchboard")
+            .join("webview");
+        Self { proxy, cfg, ctx: WebContext::new(Some(dir)), card: None, menu: None, settings: None, card_hover: false }
+    }
+
+    pub fn card_open(&self) -> bool {
+        self.card.is_some()
+    }
+    pub fn card_hover(&self) -> bool {
+        self.card_hover
+    }
+
+    fn slot(&mut self, kind: Kind) -> &mut Option<Pop> {
+        match kind {
+            Kind::Card => &mut self.card,
+            Kind::Menu => &mut self.menu,
+            Kind::Settings => &mut self.settings,
+        }
+    }
+
+    fn open(&mut self, target: &EventLoopWindowTarget<UserEvent>, kind: Kind, anchor: Option<RECT>) {
+        if self.slot(kind).is_some() {
+            return;
+        }
+        let framed_popup = kind != Kind::Settings;
+        let built = WindowBuilder::new()
+            .with_title("Switchboard")
+            .with_decorations(false)
+            .with_resizable(false)
+            .with_visible(false)
+            .with_always_on_top(framed_popup)
+            .with_skip_taskbar(framed_popup)
+            .with_focusable(kind != Kind::Card)
+            .with_inner_size(LogicalSize::new(400.0, 300.0))
+            .build(target);
+        let Ok(window) = built else {
+            crate::log::line("cannot create popup window");
+            return;
+        };
+        let proxy = self.proxy.clone();
+        let script = format!("window.__VIEW='{}';", kind.name());
+        let wv = WebViewBuilder::new_with_web_context(&mut self.ctx)
+            .with_background_color((0x23, 0x26, 0x2b, 255))
+            .with_html(HTML)
+            .with_initialization_script(script)
+            .with_ipc_handler(move |req| {
+                let _ = proxy.send_event(UserEvent::Ipc(kind, req.body().clone()));
+            })
+            .build(&window);
+        match wv {
+            Ok(webview) => {
+                if kind == Kind::Card {
+                    mutewatch::LEVEL_WANTED.store(true, Ordering::Relaxed);
+                }
+                *self.slot(kind) = Some(Pop { window, webview, sized: false, anchor });
+            }
+            Err(e) => crate::log::line(format!("webview: {e}")),
+        }
+    }
+
+    pub fn open_card(&mut self, t: &EventLoopWindowTarget<UserEvent>, anchor: Option<RECT>, _s: &Snapshot, _m: bool) {
+        self.open(t, Kind::Card, anchor);
+    }
+
+    pub fn open_menu(&mut self, t: &EventLoopWindowTarget<UserEvent>, anchor: Option<RECT>, _s: &Snapshot, _m: bool) {
+        self.close(Kind::Menu);
+        self.open(t, Kind::Menu, anchor);
+    }
+
+    pub fn open_settings(&mut self, t: &EventLoopWindowTarget<UserEvent>, _s: &Snapshot, _m: bool) {
+        self.close(Kind::Menu);
+        if let Some(p) = &self.settings {
+            p.window.set_focus();
+            return;
+        }
+        self.open(t, Kind::Settings, None);
+    }
+
+    pub fn close(&mut self, kind: Kind) {
+        if kind == Kind::Card {
+            mutewatch::LEVEL_WANTED.store(false, Ordering::Relaxed);
+            self.card_hover = false;
+        }
+        *self.slot(kind) = None;
+    }
+
+    pub fn close_window(&mut self, id: WindowId) {
+        for k in [Kind::Card, Kind::Menu, Kind::Settings] {
+            if self.slot(k).as_ref().is_some_and(|p| p.window.id() == id) {
+                self.close(k);
+            }
+        }
+    }
+
+    /// The tray menu is dismissed when it loses focus, like a normal menu.
+    pub fn focus_lost(&mut self, id: WindowId) {
+        if self.menu.as_ref().is_some_and(|p| p.window.id() == id) {
+            self.close(Kind::Menu);
+        }
+    }
+
+    fn state_json(&self, snap: &Snapshot, muted: bool) -> Value {
+        let c = self.cfg.lock().unwrap().clone();
+        // Rows in the user's current order (the engine's snapshot may lag a reorder by one poll).
+        let rows: Vec<Value> = c
+            .devices
+            .iter()
+            .filter_map(|e| snap.devices.iter().find(|r| r.id == e.id).map(|r| (e, r)))
+            .enumerate()
+            .map(|(i, (e, r))| {
+                json!({
+                    "id": r.id, "name": r.name, "connected": r.connected, "available": r.available,
+                    "hasPower": r.has_power_detector, "battery": r.battery, "rank": i + 1,
+                    "silence": e.detect_silence_mute,
+                })
+            })
+            .collect();
+        json!({
+            "devices": rows,
+            "defaultId": snap.default_id,
+            "auto": c.auto_switch,
+            "lastSwitch": snap.last_switch,
+            "muted": muted,
+            "startup": autostart::is_enabled(),
+            "version": env!("CARGO_PKG_VERSION"),
+            "cfg": {
+                "silence_enabled": c.silence_enabled, "hold_key": c.hold_key, "duck_enabled": c.duck_enabled,
+                "duck_percent": c.duck_percent, "feedback_enabled": c.feedback_enabled,
+                "feedback_volume": c.feedback_volume, "widget_enabled": c.widget_enabled,
+            }
+        })
+    }
+
+    fn push_to(&self, kind: Kind, state: &Value) {
+        let pop = match kind {
+            Kind::Card => &self.card,
+            Kind::Menu => &self.menu,
+            Kind::Settings => &self.settings,
+        };
+        if let Some(p) = pop {
+            let _ = p.webview.evaluate_script(&format!("window.setState({state})"));
+        }
+    }
+
+    pub fn push_state(&mut self, snap: &Snapshot, muted: bool) {
+        if self.card.is_none() && self.menu.is_none() && self.settings.is_none() {
+            return;
+        }
+        let state = self.state_json(snap, muted);
+        for k in [Kind::Card, Kind::Menu, Kind::Settings] {
+            self.push_to(k, &state);
+        }
+    }
+
+    pub fn push_level(&self) {
+        if let Some(p) = &self.card {
+            let v = f32::from_bits(mutewatch::LEVEL.load(Ordering::Relaxed));
+            let _ = p.webview.evaluate_script(&format!("window.setLevel&&window.setLevel({v})"));
+        }
+    }
+
+    /// Size and place a popup once its page has reported how big it wants to be.
+    fn place(&mut self, kind: Kind, w: f64, h: f64) {
+        let Some(p) = self.slot(kind).as_mut() else { return };
+        p.window.set_inner_size(LogicalSize::new(w, h));
+        let scale = p.window.scale_factor();
+        let (pw, ph) = ((w * scale) as i32, (h * scale) as i32);
+        let pad = 0;
+        let monitor = p.window.current_monitor().or_else(|| p.window.primary_monitor());
+        let (mx, my, mw, mh) = monitor
+            .map(|m| (m.position().x, m.position().y, m.size().width as i32, m.size().height as i32))
+            .unwrap_or((0, 0, 1920, 1080));
+        let (x, y) = match (kind, p.anchor) {
+            (Kind::Settings, _) | (_, None) => (mx + (mw - pw) / 2, my + (mh - ph) / 2),
+            (_, Some(a)) => {
+                // Above the anchor, right edges aligned; the page's own padding is transparent.
+                let x = a.right - pw + pad;
+                let y = a.top - ph - (8.0 * scale) as i32;
+                (x, y)
+            }
+        };
+        let x = x.clamp(mx, (mx + mw - pw).max(mx));
+        let y = y.clamp(my, (my + mh - ph).max(my));
+        p.window.set_outer_position(PhysicalPosition::new(x, y));
+        if !p.sized {
+            p.sized = true;
+            p.window.set_visible(true);
+            if kind != Kind::Card {
+                p.window.set_focus();
+            }
+        }
+    }
+
+    pub fn handle_ipc(
+        &mut self,
+        kind: Kind,
+        body: &str,
+        target: &EventLoopWindowTarget<UserEvent>,
+        snap: &Snapshot,
+        muted: bool,
+    ) -> Outcome {
+        let mut out = Outcome::default();
+        let Ok(msg) = serde_json::from_str::<Value>(body) else { return out };
+        let cmd = msg.get("c").and_then(Value::as_str).unwrap_or("");
+        let set_cfg = |f: &dyn Fn(&mut config::Config)| {
+            let mut c = self.cfg.lock().unwrap();
+            f(&mut c);
+            c.save();
+        };
+        match cmd {
+            "ready" => {
+                let state = self.state_json(snap, muted);
+                self.push_to(kind, &state);
+            }
+            "size" => {
+                let w = msg.get("w").and_then(Value::as_f64).unwrap_or(400.0);
+                let h = msg.get("h").and_then(Value::as_f64).unwrap_or(300.0);
+                self.place(kind, w, h);
+            }
+            "close" => self.close(kind),
+            "quit" => out.quit = true,
+            "drag" => {
+                if let Some(p) = self.slot(kind) {
+                    let _ = p.window.drag_window();
+                }
+            }
+            "cardHover" => {
+                self.card_hover = msg.get("v").and_then(Value::as_bool).unwrap_or(false);
+                out.card_hover_changed = true;
+            }
+            "openSettings" => self.open_settings(target, snap, muted),
+            "folder" => {
+                let _ = std::process::Command::new("explorer").arg(config::dir()).spawn();
+            }
+            "startup" => {
+                autostart::set_enabled(msg.get("v").and_then(Value::as_bool).unwrap_or(false));
+            }
+            "use" => {
+                if let Some(id) = msg.get("id").and_then(Value::as_str) {
+                    if let Err(e) = devices::set_default_capture(id) {
+                        crate::log::line(format!("use now failed: {e}"));
+                    }
+                }
+            }
+            "forget" => {
+                if let Some(id) = msg.get("id").and_then(Value::as_str) {
+                    set_cfg(&|c| c.devices.retain(|d| d.id != id));
+                }
+            }
+            "reorder" => {
+                if let Some(ids) = msg.get("ids").and_then(Value::as_array) {
+                    let ids: Vec<&str> = ids.iter().filter_map(Value::as_str).collect();
+                    set_cfg(&|c| {
+                        let mut old = std::mem::take(&mut c.devices);
+                        for id in &ids {
+                            if let Some(i) = old.iter().position(|d| d.id == *id) {
+                                c.devices.push(old.remove(i));
+                            }
+                        }
+                        c.devices.extend(old);
+                    });
+                }
+            }
+            "dev" => {
+                let id = msg.get("id").and_then(Value::as_str).unwrap_or("");
+                let v = msg.get("v").and_then(Value::as_bool).unwrap_or(false);
+                if msg.get("k").and_then(Value::as_str) == Some("detect_silence_mute") {
+                    set_cfg(&|c| {
+                        if let Some(d) = c.devices.iter_mut().find(|d| d.id == id) {
+                            d.detect_silence_mute = v;
+                        }
+                    });
+                }
+            }
+            "cfg" => {
+                let k = msg.get("k").and_then(Value::as_str).unwrap_or("");
+                let v = msg.get("v").cloned().unwrap_or(Value::Null);
+                set_cfg(&|c| match (k, &v) {
+                    ("auto_switch", Value::Bool(b)) => c.auto_switch = *b,
+                    ("silence_enabled", Value::Bool(b)) => c.silence_enabled = *b,
+                    ("duck_enabled", Value::Bool(b)) => c.duck_enabled = *b,
+                    ("feedback_enabled", Value::Bool(b)) => c.feedback_enabled = *b,
+                    ("widget_enabled", Value::Bool(b)) => c.widget_enabled = *b,
+                    ("hold_key", Value::String(s)) => c.hold_key = s.clone(),
+                    ("duck_percent", Value::Number(n)) => c.duck_percent = n.as_u64().unwrap_or(60).clamp(10, 95) as u8,
+                    ("feedback_volume", Value::Number(n)) => c.feedback_volume = n.as_u64().unwrap_or(30).min(100) as u8,
+                    _ => {}
+                });
+                out.cfg_changed = true;
+            }
+            _ => {}
+        }
+        if matches!(cmd, "cfg" | "dev" | "reorder" | "forget" | "startup" | "use") {
+            let snap = Snapshot { auto_switch: self.cfg.lock().unwrap().auto_switch, ..snap.clone() };
+            let state = self.state_json(&snap, muted);
+            for k in [Kind::Card, Kind::Menu, Kind::Settings] {
+                self.push_to(k, &state);
+            }
+        }
+        out
+    }
+}
