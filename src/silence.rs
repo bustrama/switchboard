@@ -195,7 +195,7 @@ impl Silencer {
             if s.pid == me || self.ducked.iter().any(|h| h.key == (s.endpoint_id.clone(), s.instance_id.clone())) {
                 continue;
             }
-            let name = process_name(s.pid);
+            let name = crate::mixer::app_name(s.pid);
             if listed(&cfg.duck_exempt, &name) {
                 continue;
             }

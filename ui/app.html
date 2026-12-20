@@ -98,6 +98,28 @@ select{background:#30343a;color:var(--text);border:1px solid var(--line);border-
 .mrow .ar:disabled{opacity:.3}.mrow .ar:hover:not(:disabled){background:#3a3f46}
 .keybtn{background:#30343a;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:4px 10px;font:inherit;font-size:12px;cursor:default;white-space:nowrap}
 .keybtn:hover:not(:disabled){background:#3a3f46}.keybtn:disabled{opacity:.4}
+#settings .set{display:grid;grid-template-columns:210px 1fr;height:600px}
+#settings .nav{padding:14px 10px;border-right:1px solid var(--line);background:#1b1e23;display:flex;flex-direction:column;gap:2px}
+#settings .ni{padding:10px 14px;border-radius:8px;font-size:14px;color:var(--muted);cursor:default}
+#settings .ni:hover{background:var(--hover);color:var(--text)}
+#settings .ni.on{background:#2d3137;color:var(--text);font-weight:600}
+#settings .pane{padding:24px 28px;overflow-y:auto;display:flex;flex-direction:column;gap:16px}
+#settings .pane::-webkit-scrollbar{width:10px}#settings .pane::-webkit-scrollbar-thumb{background:#3a3f46;border-radius:5px}
+.ttl{font-size:20px;font-weight:600}
+.sub2{font-size:13px;color:var(--muted);margin-top:-8px;line-height:1.5}
+.grp{background:var(--row);border:1px solid var(--line);border-radius:10px;padding:2px 16px}
+.grp .opt{padding:14px 0;border-bottom:1px solid var(--line)}
+.grp .opt:last-child{border-bottom:0}
+.gh{padding:12px 0 2px;font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.lst{display:flex;flex-direction:column;gap:10px}
+.rowi{padding:6px 14px 6px 6px}
+.rowi .grip{align-self:stretch;width:46px;display:flex;align-items:center;justify-content:center;background:#2b2f36;border-radius:8px;cursor:grab;font-size:20px;letter-spacing:-4px;flex:none}
+.rowi .grip:hover{background:#343942;color:var(--text)}
+.rowi{cursor:grab;min-height:64px}
+.mrow{padding:6px 12px 6px 6px;min-height:46px}
+.mrow .grip{align-self:stretch;width:38px;display:flex;align-items:center;justify-content:center;background:#2b2f36;border-radius:6px;font-size:18px;letter-spacing:-4px;flex:none}
+.mrow .ar{width:30px;height:30px;font-size:14px}
+.mrow{cursor:grab}
 </style>
 </head>
 <body>
@@ -175,48 +197,93 @@ function tg(on, id){ return `<div class="tg ${on?'on':''}" id="${id}" role="swit
 function slider(id, v, min, max, label){ return `<div class="sl"><input type="range" id="${id}" min="${min}" max="${max}" value="${v}" style="--p:${(v-min)*100/(max-min)}%"><div class="v" id="${id}v">${label(v)}</div></div>`; }
 
 let dragId = null;
-function renderSettings(){
-  const c = S.cfg;
-  let h = `<div class="wrap"><div class="panel"><div class="tb" id="tb"><div style="display:flex;align-items:center;gap:10px;font-size:13px"><span class="dot"></span>Switchboard</div><div class="x" id="close">Close</div></div><div class="body">
-    <div class="hrow"><h2>Microphone priority</h2><div class="small">Drag to reorder. The first one that is really on wins.</div></div>
-    <div class="opt" style="padding:0"><div class="l"><div class="a">How microphone names are shown</div><div class="b">Shorter names make the taskbar pill and menus smaller.</div></div><select id="nstyle">${[['full','Full name'],['brand','Brand only'],['model','Model only'],['custom','My own short name']].map(([k,n]) => `<option value="${k}" ${c.name_style===k?'selected':''}>${n}</option>`).join('')}</select></div>`;
+let tab = 'mics';
+const TABS = [['mics', 'Microphones'], ['hold', 'While I hold a key'], ['sound', 'Sound'], ['general', 'General']];
+const prettyExe = (e) => { const s = e.replace(/\.exe$/i, ''); return s.charAt(0).toUpperCase() + s.slice(1); };
+
+function tabMics(c) {
+  let h = `<div class="ttl">Microphones</div><div class="sub2">The first microphone that is really on becomes the default. Drag a row, or grab its handle, to change the order.</div>
+    <div class="grp"><div class="opt"><div class="l"><div class="a">How microphone names are shown</div><div class="b">Shorter names make the taskbar widget and menus smaller.</div></div><select id="nstyle">${[['full','Full name'],['brand','Brand only'],['model','Model only'],['custom','My own short name']].map(([k,n]) => `<option value="${k}" ${c.name_style===k?'selected':''}>${n}</option>`).join('')}</select></div></div>
+    <div class="lst">`;
   for (const d of S.devices) {
     const isAct = d.id === S.defaultId;
     const chip = isAct ? '<span class="chip on">Active</span>' : !d.connected ? '<span class="chip">Not connected</span>' : !d.available ? '<span class="chip off">Off</span>' : '<span class="chip">Standby</span>';
     const sub = d.hasPower ? 'Power detected through the dongle' : (d.connected ? 'Always on while plugged in' : 'Remembered device');
     h += `<div class="rowi ${isAct ? 'act' : ''}" draggable="true" data-id="${esc(d.id)}"><span class="grip" aria-hidden="true">\u22EE\u22EE</span><span class="n">${d.rank}</span>
-      <div class="nm"><div class="a">${esc(d.label)}</div><div class="b">${esc(inner(d.name))} · ${sub}</div></div>${S.cfg.name_style === 'custom' ? `<input class="alias" data-alias="${esc(d.id)}" maxlength="24" placeholder="Short name" value="${esc(d.alias || '')}">` : ''}
+      <div class="nm"><div class="a">${esc(d.label)}</div><div class="b">${esc(inner(d.name))} \u00B7 ${sub}</div></div>${c.name_style === 'custom' ? `<input class="alias" data-alias="${esc(d.id)}" maxlength="24" placeholder="Short name" value="${esc(d.alias || '')}">` : ''}
       <label class="m"><input type="checkbox" data-sil="${esc(d.id)}" ${d.silence ? 'checked' : ''}>Detect hardware mute button</label>${chip}</div>`;
   }
   if (!S.devices.length) h += '<div class="small">No microphones found.</div>';
-  h += `<div class="line"></div><h2>While I hold a key</h2>
-    <div class="opt"><div class="l"><div class="a">Silence the mic for other apps <span class="chip">experimental</span></div><div class="b">Hold <select id="key">${Object.entries(keyNames).map(([k,n]) => `<option value="${k}" ${c.hold_key===k?'selected':''}>${n}</option>`).join('')}</select> to dictate without a call hearing you. Apps already using the mic are muted; the app you dictate into keeps hearing you. On some microphones Windows mutes the whole device instead; Switchboard detects that and turns this off by itself.</div></div>${tg(c.silence_enabled,'sil')}</div>
-    <div class="opt"><div class="l"><div class="a">Also press a key for other apps</div><div class="b">For apps with their own push-to-mute (Discord: Settings, Keybinds, Push to Mute). Pick the same key there. Held while you hold the key above. To record it in that app: click its Record button, then Press it for me here; the key is sent 5 seconds later.</div></div><select id="mkey">${[['', 'Off'], ...[24,23,22,21,20,19,18,17,16,15,14,13].map(n => ['F' + n, 'F' + n])].map(([k, n]) => `<option value="${k}" ${c.mute_key===k?'selected':''}>${n}</option>`).join('')}</select><button class="keybtn" id="tkey" ${c.mute_key ? '' : 'disabled'}>Press it for me</button></div>
-    <div class="opt"><div class="l"><div class="a">Lower music and other sound</div><div class="b">Fades back when you let go. Voice chat apps stay untouched.</div></div>${slider('duck', c.duck_percent, 10, 95, v => 'Lower by ' + v + '%')}${tg(c.duck_enabled,'dk')}</div>
-    <div class="opt"><div class="l"><div class="a">Move sound to the headset when it turns on</div><div class="b">And back when it turns off. Works for microphones that have power detection.</div></div>${tg(c.output_follow,'ofl')}</div>
-    <div class="opt ${c.output_follow ? '' : 'dim'}"><div class="l"><div class="a">When the headset is off, play on</div><div class="b">Automatic uses whatever was playing before the headset took over.</div></div><select id="ofb"><option value="">Automatic</option>${(S.outputs||[]).map(o => `<option value="${esc(o.id)}" ${c.output_fallback_id===o.id?'selected':''}>${esc(o.name)}</option>`).join('')}</select></div>
-    <div class="opt"><div class="l"><div class="a">Play a soft sound when muted or unmuted</div><div class="b">Two different tones. The taskbar widget turns red while muted.</div></div>${slider('fb', c.feedback_volume, 0, 100, v => 'Volume ' + v + '%')}${tg(c.feedback_enabled,'fbk')}</div>
-    <div class="opt"><div class="l"><div class="a">Show the active microphone on the taskbar</div><div class="b">A small pill next to the notification area. Hover for details.</div></div>${tg(c.widget_enabled,'wd')}</div>
-    <div class="line"></div>
-    <div class="foot"><span style="display:flex;gap:6px;align-items:center"><span class="lk" id="auto">${S.auto ? '\u2713' : '\u2003'} Switch automatically</span><span class="lk" id="startup">${S.startup ? '\u2713' : '\u2003'} Start with Windows</span><span class="lk" id="folder">Open settings folder</span></span><span>v${esc(S.version)}</span></div>
-    </div></div></div>`;
-  root.innerHTML = h;
+  return h + '</div>';
+}
+
+function tabHold(c) {
+  const lowered = new Set((c.duck_exempt || []).map(x => x.toLowerCase()));
+  const exes = new Map();
+  for (const a of (S.apps || [])) exes.set(a.exe, a.name);
+  for (const e of lowered) if (!exes.has(e)) exes.set(e, prettyExe(e));
+  const apps = [...exes.entries()].sort((a, b) => a[1].localeCompare(b[1]));
+  return `<div class="ttl">While I hold a key</div><div class="sub2">Hold <select id="key">${Object.entries(keyNames).map(([k,n]) => `<option value="${k}" ${c.hold_key===k?'selected':''}>${n}</option>`).join('')}</select> while you dictate, and Switchboard quiets the rest of your PC.</div>
+    <div class="grp">
+      <div class="opt"><div class="l"><div class="a">Also press a key for other apps</div><div class="b">For apps with their own push-to-mute (Discord: Settings, Keybinds, Push to Mute). Pick the same key there. To record it in that app: click its Record button, then Press it for me here; the key is sent 5 seconds later.</div></div><select id="mkey">${[['', 'Off']].concat([24,23,22,21,20,19,18,17,16,15,14,13].map(n => ['F' + n, 'F' + n])).map(([k, n]) => `<option value="${k}" ${c.mute_key===k?'selected':''}>${n}</option>`).join('')}</select><button class="keybtn" id="tkey" ${c.mute_key ? '' : 'disabled'}>Press it for me</button></div>
+      <div class="opt"><div class="l"><div class="a">Silence the mic for other apps <span class="chip">experimental</span></div><div class="b">Mutes apps that were already using the microphone. On some microphones Windows mutes the whole device instead; Switchboard detects that and turns this off by itself.</div></div>${tg(c.silence_enabled,'sil')}</div>
+    </div>
+    <div class="grp">
+      <div class="opt"><div class="l"><div class="a">Lower music and other sound</div><div class="b">Fades back when you let go.</div></div>${slider('duck', c.duck_percent, 10, 95, v => 'Lower by ' + v + '%')}${tg(c.duck_enabled,'dk')}</div>
+    </div>
+    <div class="grp ${c.duck_enabled ? '' : 'dim'}"><div class="gh">Which apps get lowered</div>
+      ${apps.length ? apps.map(([exe, name]) => `<div class="opt"><div class="l"><div class="a">${esc(name)}</div><div class="b">${lowered.has(exe) ? 'Stays at its volume' : 'Lowered while you hold the key'}</div></div>${tg(!lowered.has(exe), 'da_' + esc(exe))}</div>`).join('') : '<div class="opt"><div class="b">Apps that play sound will appear here.</div></div>'}
+    </div>`;
+}
+
+function tabSound(c) {
+  return `<div class="ttl">Sound</div><div class="sub2">Where sound plays, and the little cues Switchboard gives you.</div>
+    <div class="grp">
+      <div class="opt"><div class="l"><div class="a">Move sound to the headset when it turns on</div><div class="b">And back when it turns off. Works for microphones that have power detection.</div></div>${tg(c.output_follow,'ofl')}</div>
+      <div class="opt ${c.output_follow ? '' : 'dim'}"><div class="l"><div class="a">When the headset is off, play on</div><div class="b">Automatic uses whatever was playing before the headset took over.</div></div><select id="ofb"><option value="">Automatic</option>${(S.outputs||[]).map(o => `<option value="${esc(o.id)}" ${c.output_fallback_id===o.id?'selected':''}>${esc(o.name)}</option>`).join('')}</select></div>
+    </div>
+    <div class="grp">
+      <div class="opt"><div class="l"><div class="a">Play a soft sound when muted or unmuted</div><div class="b">Two different tones. The taskbar widget turns red while muted.</div></div>${slider('fb', c.feedback_volume, 0, 100, v => 'Volume ' + v + '%')}${tg(c.feedback_enabled,'fbk')}</div>
+    </div>`;
+}
+
+function tabGeneral(c) {
+  return `<div class="ttl">General</div>
+    <div class="grp">
+      <div class="opt"><div class="l"><div class="a">Switch microphones automatically</div><div class="b">Turn off to keep full manual control.</div></div>${tg(S.auto,'auto')}</div>
+      <div class="opt"><div class="l"><div class="a">Start with Windows</div></div>${tg(S.startup,'startup')}</div>
+      <div class="opt"><div class="l"><div class="a">Show the active microphone on the taskbar</div><div class="b">A small widget next to the notification area. Hover for details, click for the mixer.</div></div>${tg(c.widget_enabled,'wd')}</div>
+    </div>
+    <div class="grp"><div class="opt"><div class="l"><div class="a">Settings and log files</div><div class="b">Switchboard v${esc(S.version)}</div></div><button class="keybtn" id="folder">Open folder</button></div></div>`;
+}
+
+function renderSettings() {
+  const c = S.cfg;
+  const body = { mics: tabMics, hold: tabHold, sound: tabSound, general: tabGeneral }[tab](c);
+  root.innerHTML = `<div class="wrap"><div class="panel"><div class="tb" id="tb"><div style="display:flex;align-items:center;gap:10px;font-size:13px"><span class="dot"></span>Switchboard</div><div class="x" id="close">Close</div></div>
+    <div class="set"><div class="nav">${TABS.map(([k, n]) => `<div class="ni ${k === tab ? 'on' : ''}" data-tab="${k}">${n}</div>`).join('')}</div><div class="pane" id="pane">${body}</div></div></div></div>`;
   const $ = (i) => document.getElementById(i);
+  const bind = (id, fn) => { const el = $(id); if (el) fn(el); };
+  const prevScroll = renderSettings.scroll || 0;
+  $('pane').scrollTop = prevScroll;
+  $('pane').onscroll = () => { renderSettings.scroll = $('pane').scrollTop; };
   $('close').onclick = () => send({c:'close'});
   $('tb').onmousedown = (e) => { if (e.target.id !== 'close') send({c:'drag'}); };
-  const bindTg = (id, k) => $(id).onclick = () => send({c:'cfg', k, v: !c[k]});
-  bindTg('sil','silence_enabled'); bindTg('dk','duck_enabled'); bindTg('fbk','feedback_enabled'); bindTg('wd','widget_enabled'); bindTg('ofl','output_follow');
-  $('nstyle').onchange = (e) => send({c:'cfg', k:'name_style', v:e.target.value});
+  root.querySelectorAll('.ni').forEach(n => n.onclick = () => { tab = n.dataset.tab; renderSettings.scroll = 0; renderSettings(); });
+  const bindTg = (id, k, cur) => bind(id, el => el.onclick = () => send({c:'cfg', k, v: !cur}));
+  bindTg('sil','silence_enabled', c.silence_enabled); bindTg('dk','duck_enabled', c.duck_enabled); bindTg('fbk','feedback_enabled', c.feedback_enabled);
+  bindTg('wd','widget_enabled', c.widget_enabled); bindTg('ofl','output_follow', c.output_follow); bindTg('auto','auto_switch', S.auto);
+  bind('startup', el => el.onclick = () => send({c:'startup', v:!S.startup}));
+  bind('nstyle', el => el.onchange = (e) => send({c:'cfg', k:'name_style', v:e.target.value}));
   root.querySelectorAll('input[data-alias]').forEach(i => i.onchange = () => send({c:'dev', id:i.dataset.alias, k:'alias', v:i.value}));
-  $('tkey').onclick = () => { const b = $('tkey'); let n = 5; b.disabled = true; b.textContent = 'Pressing in 5'; const t = setInterval(() => { n -= 1; if (n <= 0) { clearInterval(t); b.textContent = 'Press it for me'; b.disabled = !c.mute_key; } else b.textContent = 'Pressing in ' + n; }, 1000); send({c:'testkey'}); };
-  $('mkey').onchange = (e) => send({c:'cfg', k:'mute_key', v:e.target.value});
-  $('ofb').onchange = (e) => send({c:'cfg', k:'output_fallback_id', v:e.target.value});
-  $('key').onchange = (e) => send({c:'cfg', k:'hold_key', v:e.target.value});
-  const bindSl = (id, k, label, min, max) => { const el = $(id); el.oninput = () => { el.style.setProperty('--p', (el.value-min)*100/(max-min)+'%'); $(id+'v').textContent = label(+el.value); }; el.onchange = () => send({c:'cfg', k, v:+el.value}); };
+  bind('tkey', b => b.onclick = () => { let n = 5; b.disabled = true; b.textContent = 'Pressing in 5'; const t = setInterval(() => { n -= 1; if (n <= 0) { clearInterval(t); b.textContent = 'Press it for me'; b.disabled = !c.mute_key; } else b.textContent = 'Pressing in ' + n; }, 1000); send({c:'testkey'}); });
+  bind('mkey', el => el.onchange = (e) => send({c:'cfg', k:'mute_key', v:e.target.value}));
+  bind('ofb', el => el.onchange = (e) => send({c:'cfg', k:'output_fallback_id', v:e.target.value}));
+  bind('key', el => el.onchange = (e) => send({c:'cfg', k:'hold_key', v:e.target.value}));
+  const bindSl = (id, k, label, min, max) => bind(id, el => { el.oninput = () => { el.style.setProperty('--p', (el.value-min)*100/(max-min)+'%'); $(id+'v').textContent = label(+el.value); }; el.onchange = () => send({c:'cfg', k, v:+el.value}); });
   bindSl('duck','duck_percent', v => 'Lower by ' + v + '%', 10, 95); bindSl('fb','feedback_volume', v => 'Volume ' + v + '%', 0, 100);
-  $('auto').onclick = () => send({c:'cfg', k:'auto_switch', v:!S.auto});
-  $('startup').onclick = () => send({c:'startup', v:!S.startup});
-  $('folder').onclick = () => send({c:'folder'});
+  bind('folder', el => el.onclick = () => send({c:'folder'}));
+  root.querySelectorAll('.tg[id^="da_"]').forEach(el => el.onclick = () => send({c:'duckapp', exe: el.id.slice(3), v: !el.classList.contains('on')}));
   root.querySelectorAll('input[data-sil]').forEach(i => i.onchange = () => send({c:'dev', id:i.dataset.sil, k:'detect_silence_mute', v:i.checked}));
   root.querySelectorAll('.rowi').forEach(r => {
     r.ondragstart = (e) => { dragId = r.dataset.id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', dragId); };

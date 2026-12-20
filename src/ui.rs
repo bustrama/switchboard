@@ -228,6 +228,24 @@ impl Popups {
         })
     }
 
+    /// Apps that have an audio session, for the "which apps get lowered" list (cached for a few seconds).
+    fn apps(&self) -> Value {
+        thread_local! {
+            static CACHE: std::cell::RefCell<Option<(Instant, Value)>> = const { std::cell::RefCell::new(None) };
+        }
+        CACHE.with(|c| {
+            let mut c = c.borrow_mut();
+            if let Some((t, v)) = c.as_ref() {
+                if t.elapsed().as_secs() < 5 {
+                    return v.clone();
+                }
+            }
+            let v = json!(mixer::list(&Default::default()).iter().map(|a| json!({"exe": a.exe, "name": a.name})).collect::<Vec<_>>());
+            *c = Some((Instant::now(), v.clone()));
+            v
+        })
+    }
+
     fn mixer_json(&self) -> Value {
         let saved = self.cfg.lock().unwrap().app_volumes.clone();
         json!(mixer::list(&saved))
@@ -319,12 +337,13 @@ impl Popups {
             "muted": muted,
             "startup": autostart::is_enabled(),
             "outputs": self.outputs(),
+            "apps": self.apps(),
             "version": env!("CARGO_PKG_VERSION"),
             "cfg": {
                 "silence_enabled": c.silence_enabled, "hold_key": c.hold_key, "duck_enabled": c.duck_enabled,
                 "duck_percent": c.duck_percent, "feedback_enabled": c.feedback_enabled,
                 "feedback_volume": c.feedback_volume, "widget_enabled": c.widget_enabled, "name_style": c.name_style,
-                "output_follow": c.output_follow, "output_fallback_id": c.output_fallback_id, "mute_key": c.mute_key,
+                "duck_exempt": c.duck_exempt, "output_follow": c.output_follow, "output_fallback_id": c.output_fallback_id, "mute_key": c.mute_key,
             }
         })
     }
@@ -466,6 +485,19 @@ impl Popups {
                         std::thread::sleep(std::time::Duration::from_millis(200));
                         crate::hotkey::send_key(vk, true);
                     });
+                }
+            }
+            "duckapp" => {
+                let exe = msg.get("exe").and_then(Value::as_str).unwrap_or("").to_lowercase();
+                let lowered = msg.get("v").and_then(Value::as_bool).unwrap_or(true);
+                if !exe.is_empty() {
+                    set_cfg(&|c| {
+                        c.duck_exempt.retain(|x| !x.eq_ignore_ascii_case(&exe));
+                        if !lowered {
+                            c.duck_exempt.push(exe.clone());
+                        }
+                    });
+                    out.cfg_changed = true;
                 }
             }
             "openSettings" => self.open_settings(target, snap, muted),
