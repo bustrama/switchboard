@@ -118,7 +118,7 @@ select{background:#30343a;color:var(--text);border:1px solid var(--line);border-
 .rowi{padding:6px 14px 6px 6px}
 .rowi .grip{align-self:stretch;width:46px;display:flex;align-items:center;justify-content:center;background:#2b2f36;border-radius:8px;cursor:grab;font-size:20px;letter-spacing:-4px;flex:none}
 .rowi .grip:hover{background:#343942;color:var(--text)}
-.rowi{cursor:grab;min-height:64px}
+.rowi{min-height:64px}
 .mrow{padding:6px 12px 6px 6px;min-height:46px}
 .mrow .grip{align-self:stretch;width:38px;display:flex;align-items:center;justify-content:center;background:#2b2f36;border-radius:6px;font-size:18px;letter-spacing:-4px;flex:none}
 .mrow .ar{width:30px;height:30px;font-size:14px}
@@ -250,7 +250,7 @@ function tabMics(c) {
     const isAct = d.id === S.defaultId;
     const chip = isAct ? '<span class="chip on">Active</span>' : !d.connected ? '<span class="chip">Not connected</span>' : !d.available ? '<span class="chip off">Off</span>' : '<span class="chip">Standby</span>';
     const sub = d.hasPower ? 'Power detected through the dongle' : (d.connected ? 'Always on while plugged in' : 'Remembered device');
-    h += `<div class="rowi ${isAct ? 'act' : ''}" draggable="true" data-id="${esc(d.id)}"><span class="grip" aria-hidden="true">\u22EE\u22EE</span><span class="n">${d.rank}</span>
+    h += `<div class="rowi ${isAct ? 'act' : ''}" data-id="${esc(d.id)}"><span class="grip" aria-hidden="true">\u22EE\u22EE</span><span class="n">${d.rank}</span>
       <div class="nm"><div class="a">${esc(d.label)}</div><div class="b">${esc(inner(d.name))} \u00B7 ${sub}</div><div class="opts">${c.name_style === 'custom' ? `<input class="alias" data-alias="${esc(d.id)}" maxlength="24" placeholder="Short name" value="${esc(d.alias || '')}">` : ''}
       <label class="m"><input type="checkbox" data-lk="${esc(d.id)}" ${d.lock != null ? 'checked' : ''}>Keep input volume at <input type="range" min="0" max="100" data-lkv="${esc(d.id)}" value="${d.lock != null ? d.lock : (d.vol != null ? d.vol : 80)}" style="width:90px;vertical-align:middle" ${d.lock != null ? '' : 'disabled'}> <span data-lkt="${esc(d.id)}">${d.lock != null ? d.lock : (d.vol != null ? d.vol : 80)}</span>%</label>
       <label class="m"><input type="checkbox" data-nr="${esc(d.id)}" ${d.nr ? 'checked' : ''}>Noise reduction (RNNoise, Equalizer APO)</label>
@@ -342,6 +342,9 @@ function renderSettings() {
   root.querySelectorAll('input[data-tone]').forEach(i => i.onchange = () => send({c:'dev', id:i.dataset.tone, k:'tone_eq', v:i.checked}));
   root.querySelectorAll('input[data-sil]').forEach(i => i.onchange = () => send({c:'dev', id:i.dataset.sil, k:'detect_silence_mute', v:i.checked}));
   root.querySelectorAll('.rowi').forEach(r => {
+    const grip = r.querySelector('.grip'); r.draggable = false;
+    if (grip) { grip.onpointerdown = () => { r.draggable = true; }; grip.onpointerup = () => { r.draggable = false; }; }
+    r.ondragend = () => { r.draggable = false; };
     r.ondragstart = (e) => { dragId = r.dataset.id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', dragId); };
     r.ondragover = (e) => { e.preventDefault(); r.classList.add('over'); };
     r.ondragleave = () => r.classList.remove('over');
