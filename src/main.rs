@@ -4,8 +4,11 @@ mod autostart;
 mod config;
 mod devices;
 mod engine;
+mod hotkey;
 mod log;
 mod presence;
+mod silence;
+mod util;
 
 use std::sync::{Arc, Mutex};
 
@@ -83,14 +86,6 @@ fn build_menu(snap: &Snapshot) -> Menu {
 
     let _ = menu.append(&CheckMenuItem::with_id("auto", "Switch automatically", true, snap.auto_switch, None));
     let _ = menu.append(&CheckMenuItem::with_id("startup", "Start with Windows", true, autostart::is_enabled(), None));
-    if !snap.headsetcontrol_found {
-        let _ = menu.append(&MenuItem::with_id(
-            "hc",
-            "Wireless headset detection: HeadsetControl not found",
-            false,
-            None,
-        ));
-    }
     let _ = menu.append(&MenuItem::with_id("folder", "Open settings folder", true, None));
     let _ = menu.append(&PredefinedMenuItem::separator());
     let _ = menu.append(&MenuItem::with_id("quit", "Quit", true, None));
@@ -106,6 +101,7 @@ fn main() {
         }
     }
 
+    silence::restore_leftovers();
     let cfg: engine::Shared = Arc::new(Mutex::new(Config::load()));
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
@@ -114,6 +110,8 @@ fn main() {
     MenuEvent::set_event_handler(Some(Arc::new(move |e| {
         let _ = p.send_event(UserEvent::Menu(e));
     })));
+
+    hotkey::spawn(cfg.clone());
 
     let p = proxy.clone();
     engine::spawn(cfg.clone(), move |s| {

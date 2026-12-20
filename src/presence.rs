@@ -66,36 +66,39 @@ pub fn names_match(endpoint_name: &str, headset: &str) -> bool {
     !h.is_empty() && (e.contains(&h) || h.contains(&e))
 }
 
-/// BatteryHub (and its predecessor Wireless-Device-Battery-Monitor) publishes the live state of
-/// wireless devices, read straight from their USB receivers over HID, in
-/// `%LOCALAPPDATA%\WirelessBattery\status.json`. Many headsets that HeadsetControl does not know
-/// are covered this way. Returns the names of devices currently connected, or `Err` when the
-/// file is missing or stale (BatteryHub not running).
-pub fn batteryhub_connected() -> Result<Vec<String>, String> {
+/// One wireless device as published by BatteryHub.
+pub struct BhDevice {
+    pub name: String,
+    pub connected: bool,
+    pub percent: Option<u8>,
+}
+
+/// BatteryHub (and its predecessor Wireless-Device-Battery-Monitor) publishes the state of wireless
+/// devices, read from their USB receivers over HID, in `%LOCALAPPDATA%\WirelessBattery\status.json`.
+/// It refreshes about once a minute, so it is good for battery levels and for learning devices but
+/// too slow to be the live power signal. `Err` when the file is missing or stale.
+pub fn batteryhub_devices() -> Result<Vec<BhDevice>, String> {
     let dir = std::env::var_os("LOCALAPPDATA").ok_or("no LOCALAPPDATA")?;
     let path = PathBuf::from(dir).join("WirelessBattery").join("status.json");
     let meta = std::fs::metadata(&path).map_err(|_| "BatteryHub status file not found".to_string())?;
-    let age = meta
-        .modified()
-        .ok()
-        .and_then(|m| m.elapsed().ok())
-        .ok_or("cannot read status file age")?;
+    let age = meta.modified().ok().and_then(|m| m.elapsed().ok()).ok_or("cannot read status file age")?;
     if age.as_secs() > 180 {
         return Err("BatteryHub status file is stale (is BatteryHub running?)".into());
     }
     let json: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).map_err(|e| e.to_string())?)
         .map_err(|e| format!("bad BatteryHub status file: {e}"))?;
-    let devices = json
-        .get("devices")
-        .and_then(|d| d.as_array())
-        .ok_or("BatteryHub status file has no 'devices' list")?;
+    let devices = json.get("devices").and_then(|d| d.as_array()).ok_or("BatteryHub status file has no 'devices' list")?;
     Ok(devices
         .iter()
-        .filter(|d| d.get("connected").and_then(|c| c.as_bool()).unwrap_or(false))
-        .filter_map(|d| d.get("name").and_then(|n| n.as_str()).map(str::to_owned))
+        .filter_map(|d| {
+            Some(BhDevice {
+                name: d.get("name")?.as_str()?.to_owned(),
+                connected: d.get("connected").and_then(|c| c.as_bool()).unwrap_or(false),
+                percent: d.get("percent").and_then(|p| p.as_u64()).map(|p| p.min(100) as u8),
+            })
+        })
         .collect())
 }
-
 /// Live power state of a HyperX Cloud III Wireless, asked straight from its USB dongle over HID
 /// (vendor collection 0xff13, query `66 82`, answer `66 82 01` = headset connected, `00` = off).
 /// Answers within a fraction of a second, unlike BatteryHub's status file. Returns the headset's
@@ -105,6 +108,7 @@ pub fn hyperx_cloud3_connected() -> Result<Vec<String>, String> {
     thread_local! {
         static API: RefCell<Option<hidapi::HidApi>> = const { RefCell::new(None) };
         static DEV: RefCell<Option<hidapi::HidDevice>> = const { RefCell::new(None) };
+        static NEXT_SEARCH: RefCell<Option<Instant>> = const { RefCell::new(None) };
     }
     const VID: u16 = 0x03f0;
     const PID: u16 = 0x05b7;
@@ -113,6 +117,12 @@ pub fn hyperx_cloud3_connected() -> Result<Vec<String>, String> {
         let mut api_ref = api_cell.borrow_mut();
         let mut dev_ref = dev_cell.borrow_mut();
         if dev_ref.is_none() {
+            // Looking for the dongle re-enumerates every HID device: do it at most every 5 s.
+            let wait = NEXT_SEARCH.with(|n| n.borrow().is_some_and(|t| Instant::now() < t));
+            if wait {
+                return Err("HyperX Cloud III dongle not present".to_string());
+            }
+            NEXT_SEARCH.with(|n| *n.borrow_mut() = Some(Instant::now() + Duration::from_secs(5)));
             if api_ref.is_none() {
                 *api_ref = Some(hidapi::HidApi::new().map_err(|e| e.to_string())?);
             }

@@ -1,0 +1,125 @@
+//! Global "hold key" detection (low-level keyboard hook) and the worker that drives `Silencer`.
+//!
+//! The hook never swallows the key, so the app you are dictating into still sees it. A lost
+//! key-up (hook timeout, secure desktop) cannot leave things muted: while held, the worker also
+//! polls the real key state every 150 ms.
+
+use std::{
+    sync::{
+        Mutex, OnceLock,
+        atomic::{AtomicBool, AtomicU32, Ordering},
+        mpsc::{self, RecvTimeoutError, Sender},
+    },
+    thread,
+    time::Duration,
+};
+
+use windows::Win32::{
+    System::LibraryLoader::GetModuleHandleW,
+    UI::{
+        Input::KeyboardAndMouse::GetAsyncKeyState,
+        WindowsAndMessaging::{
+            CallNextHookEx, DispatchMessageW, GetMessageW, KBDLLHOOKSTRUCT, MSG, SetWindowsHookExW,
+            TranslateMessage, WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
+        },
+    },
+};
+use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+
+use crate::{engine::Shared, silence::Silencer};
+
+enum Event {
+    Down,
+    Up,
+}
+
+static TX: OnceLock<Mutex<Sender<Event>>> = OnceLock::new();
+static VK: AtomicU32 = AtomicU32::new(0xA3); // VK_RCONTROL
+static DOWN: AtomicBool = AtomicBool::new(false);
+
+/// Virtual-key code for a `hold_key` name from the config.
+pub fn vk_for(name: &str) -> u32 {
+    match name {
+        "LeftCtrl" => 0xA2,
+        "RightAlt" => 0xA5,
+        "RightShift" => 0xA1,
+        "CapsLock" => 0x14,
+        n if n.starts_with('F') => n[1..].parse::<u32>().ok().filter(|f| (13..=24).contains(f)).map(|f| 0x70 + f - 1).unwrap_or(0xA3),
+        _ => 0xA3,
+    }
+}
+
+unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if code >= 0 {
+        let kb = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
+        if kb.vkCode == VK.load(Ordering::Relaxed) {
+            let msg = wparam.0 as u32;
+            let event = if msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN {
+                // Ignore auto-repeat: only the first down counts.
+                (!DOWN.swap(true, Ordering::Relaxed)).then_some(Event::Down)
+            } else if msg == WM_KEYUP || msg == WM_SYSKEYUP {
+                DOWN.swap(false, Ordering::Relaxed).then_some(Event::Up)
+            } else {
+                None
+            };
+            if let (Some(ev), Some(tx)) = (event, TX.get()) {
+                let _ = tx.lock().unwrap().send(ev);
+            }
+        }
+    }
+    unsafe { CallNextHookEx(None, code, wparam, lparam) }
+}
+
+/// Start the hook thread and the worker thread.
+pub fn spawn(cfg: Shared) {
+    let (tx, rx) = mpsc::channel::<Event>();
+    let _ = TX.set(Mutex::new(tx));
+
+    thread::spawn(|| unsafe {
+        let hmod = GetModuleHandleW(None).unwrap_or_default();
+        match SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook_proc), Some(hmod.into()), 0) {
+            Ok(_) => {
+                let mut msg = MSG::default();
+                while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                    let _ = TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+            }
+            Err(e) => crate::log::line(format!("keyboard hook failed: {e}")),
+        }
+    });
+
+    thread::spawn(move || {
+        crate::devices::init_com();
+        let mut silencer = Silencer::default();
+        loop {
+            // Keep the hook's key in step with the config.
+            let key = vk_for(&cfg.lock().unwrap().hold_key);
+            VK.store(key, Ordering::Relaxed);
+
+            match rx.recv_timeout(Duration::from_millis(150)) {
+                Ok(Event::Down) => {
+                    let c = cfg.lock().unwrap().clone();
+                    if c.silence_enabled || c.duck_enabled {
+                        silencer.begin(&c);
+                    }
+                }
+                Ok(Event::Up) => silencer.end(),
+                Err(RecvTimeoutError::Timeout) => {
+                    if silencer.is_active() {
+                        // Safety net for a lost key-up.
+                        let still_down = unsafe { GetAsyncKeyState(key as i32) } < 0;
+                        if still_down {
+                            let c = cfg.lock().unwrap().clone();
+                            silencer.tick(&c);
+                        } else {
+                            DOWN.store(false, Ordering::Relaxed);
+                            silencer.end();
+                        }
+                    }
+                }
+                Err(RecvTimeoutError::Disconnected) => break,
+            }
+        }
+    });
+}
