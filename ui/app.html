@@ -122,6 +122,8 @@ select{background:#30343a;color:var(--text);border:1px solid var(--line);border-
 .mrow{cursor:grab}
 #mixer .panel.two{width:800px;display:grid;grid-template-columns:1fr 1fr}
 #mixer .col{min-width:0;padding-bottom:6px}
+#mixer #mrows{max-height:300px;overflow-y:auto;overscroll-behavior:contain}
+#mixer #mrows::-webkit-scrollbar{width:8px}#mixer #mrows::-webkit-scrollbar-thumb{background:#3a3f46;border-radius:4px}
 #mixer .col.side{border-left:1px solid var(--line);background:#20232a}
 #mixer .col.side .mh{padding-top:14px}
 /* drag handles: wide to grab, quiet to look at */
