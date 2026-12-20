@@ -28,6 +28,9 @@ pub struct DeviceEntry {
     /// Keep this microphone's Windows input volume at this percentage (evens out mics that record at different levels).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input_volume: Option<u8>,
+    /// Equalizer APO `GraphicEQ:` line applied to this microphone (tone correction).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tone_eq: Option<String>,
 }
 
 fn is_false(b: &bool) -> bool {

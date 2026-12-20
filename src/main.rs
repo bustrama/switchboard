@@ -3,6 +3,7 @@
 mod autostart;
 mod config;
 mod devices;
+mod eapo;
 mod engine;
 mod hotkey;
 mod hwmute;

@@ -1,0 +1,70 @@
+//! Optional tone correction through Equalizer APO: writes `switchboard.txt` into its config folder
+//! with one `Device:` section per microphone that has a correction curve.
+
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+use crate::config::DeviceEntry;
+
+/// Boost (dB) per band that brings the Razer Seiren V3 Mini close to the HyperX Cloud III
+/// (measured with both microphones side by side). Editable per microphone in config.toml.
+pub const DEFAULT_CURVE: &str =
+    "GraphicEQ: 63 0; 125 0; 250 2; 500 2; 630 6; 800 10; 1000 11; 1250 10; 1600 9; 2000 8; 2500 9; 3150 7; 4000 7; 5000 6; 6300 6; 8000 3; 10000 0; 16000 0";
+
+static LAST: Mutex<Option<String>> = Mutex::new(None);
+
+fn dir() -> Option<PathBuf> {
+    let root = std::env::var_os("ProgramFiles")?;
+    let d = PathBuf::from(root).join("EqualizerAPO").join("config");
+    d.is_dir().then_some(d)
+}
+
+/// Text between the last pair of parentheses: "Microphone (Razer Seiren V3 Mini)" -> "Razer Seiren V3 Mini".
+fn short_name(name: &str) -> &str {
+    match (name.rfind('('), name.rfind(')')) {
+        (Some(a), Some(b)) if b > a => &name[a + 1..b],
+        _ => name,
+    }
+}
+
+/// Keeps `switchboard.txt` in step with the microphones' correction settings. Cheap to call often.
+pub fn sync(devices: &[DeviceEntry]) {
+    let mut text = String::from("# Written by Switchboard. Edit the curves in config.toml, not here.\n");
+    for e in devices {
+        if let Some(curve) = e.tone_eq.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
+            text.push_str(&format!("Device: {}\nPreamp: 0 dB\n{}\n\n", short_name(&e.name), curve));
+        }
+    }
+    let mut last = LAST.lock().unwrap();
+    if last.as_deref() == Some(text.as_str()) {
+        return;
+    }
+    let Some(dir) = dir() else {
+        if last.is_none() && text.contains("Device:") {
+            crate::log::line("Equalizer APO config folder not found; tone correction skipped");
+        }
+        *last = Some(text);
+        return;
+    };
+    let result = (|| -> std::io::Result<()> {
+        std::fs::write(dir.join("switchboard.txt"), &text)?;
+        let main = dir.join("config.txt");
+        let cur = std::fs::read_to_string(&main).unwrap_or_default();
+        if !cur.contains("switchboard.txt") {
+            let bak = dir.join("config.txt.before-switchboard");
+            if !bak.exists() {
+                std::fs::write(&bak, &cur)?;
+            }
+            // The stock config only holds a -6 dB preamp and an example; replace it, otherwise keep user lines.
+            let stock = cur.contains("Include: example.txt") && cur.lines().count() <= 4;
+            let new = if stock { "Include: switchboard.txt\n".to_string() } else { format!("{}\nInclude: switchboard.txt\n", cur.trim_end()) };
+            std::fs::write(&main, new)?;
+        }
+        Ok(())
+    })();
+    match result {
+        Ok(()) => crate::log::line("Equalizer APO tone correction file updated"),
+        Err(e) => crate::log::line(format!("Equalizer APO config write failed: {e}")),
+    }
+    *last = Some(text);
+}
