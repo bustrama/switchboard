@@ -1,4 +1,4 @@
-﻿//! Optional tone correction through Equalizer APO: writes `switchboard.txt` into its config folder
+//! Optional tone correction through Equalizer APO: writes `switchboard.txt` into its config folder
 //! with one `Device:` section per microphone that has a correction curve.
 
 use std::path::PathBuf;
@@ -63,7 +63,7 @@ pub fn sync(devices: &[DeviceEntry]) {
             }
         }
         if let Some(c) = curve {
-            text.push_str(&format!("{c}\nPreamp: -5 dB\n"));
+            text.push_str(&format!("{c}\nPreamp: -3 dB\n"));
         }
         text.push('\n');
     }
