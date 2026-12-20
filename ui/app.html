@@ -223,7 +223,7 @@ function tabMics(c) {
     const sub = d.hasPower ? 'Power detected through the dongle' : (d.connected ? 'Always on while plugged in' : 'Remembered device');
     h += `<div class="rowi ${isAct ? 'act' : ''}" draggable="true" data-id="${esc(d.id)}"><span class="grip" aria-hidden="true">\u22EE\u22EE</span><span class="n">${d.rank}</span>
       <div class="nm"><div class="a">${esc(d.label)}</div><div class="b">${esc(inner(d.name))} \u00B7 ${sub}</div></div>${c.name_style === 'custom' ? `<input class="alias" data-alias="${esc(d.id)}" maxlength="24" placeholder="Short name" value="${esc(d.alias || '')}">` : ''}
-      <label class="m"><input type="checkbox" data-sil="${esc(d.id)}" ${d.silence ? 'checked' : ''}>Detect hardware mute button</label>${chip}</div>`;
+      <label class="m"><input type="checkbox" data-sil="${esc(d.id)}" ${d.silence ? 'checked' : ''}>Also detect mute from silence (experimental)</label>${chip}</div>`;
   }
   if (!S.devices.length) h += '<div class="small">No microphones found.</div>';
   return h + '</div>';

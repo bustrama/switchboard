@@ -5,6 +5,7 @@ mod config;
 mod devices;
 mod engine;
 mod hotkey;
+mod hwmute;
 mod icon;
 mod log;
 mod mixer;
@@ -101,6 +102,7 @@ fn main() {
         let _ = p.send_event(UserEvent::State(s));
     });
     let p = proxy.clone();
+    hwmute::spawn();
     mutewatch::spawn(cfg.clone(), move |m| {
         let _ = p.send_event(UserEvent::Muted(m));
     });

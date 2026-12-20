@@ -232,14 +232,15 @@ pub fn spawn(cfg: Shared, notify: impl Fn(bool) + Send + 'static) {
                     && last_heard.elapsed() > Duration::from_millis(250);
             }
 
-            let muted = endpoint_muted || silent_muted;
+            let hw_muted = c.devices.iter().find(|e| e.id == current_id).map(|e| crate::hwmute::muted_for(&e.name)).unwrap_or(false);
+            let muted = endpoint_muted || silent_muted || hw_muted;
             if muted != reported {
                 reported = muted;
                 MUTED.store(muted, Ordering::Relaxed);
                 crate::log::line(format!(
                     "mic {} (source: {})",
                     if muted { "muted" } else { "unmuted" },
-                    if endpoint_muted { "endpoint flag" } else if silent_muted { "digital silence" } else { "cleared" }
+                    if endpoint_muted { "endpoint flag" } else if hw_muted { "hardware button" } else if silent_muted { "digital silence" } else { "cleared" }
                 ));
                 if c.feedback_enabled && last_sound.elapsed() > Duration::from_millis(250) {
                     last_sound = Instant::now();
