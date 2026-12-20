@@ -37,6 +37,7 @@ Filename: "{app}\switchboard.exe"; Description: "Start Switchboard"; Flags: nowa
 
 [UninstallRun]
 Filename: "{app}\switchboard.exe"; Parameters: "--restore"; Flags: runhidden; RunOnceId: "Restore"
+Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM switchboard.exe"; Flags: runhidden; RunOnceId: "Stop"
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{localappdata}\Switchboard"
