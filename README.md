@@ -35,6 +35,16 @@ headset is switched off, so Windows keeps recording from a dead mic.
 - Settings are organised in tabs: Microphones, While I hold a key, Sound, General.
 - Per-user, no admin rights, ~15 to 30 MB RAM, well under 1% of one core.
 
+## Screenshots
+
+| Taskbar popup | Hover card |
+|---|---|
+| ![Popup: per-app volume and microphone priority](docs/popup.png) | ![Hover card](docs/card.png) |
+
+![Settings: While I hold a key](docs/settings-hold.png)
+
+![Settings: Microphones](docs/settings-mics.png)
+
 ## Install
 
 Download `Switchboard-Setup-<version>.exe`, run it, done. Requires Windows 10/11 and the WebView2 runtime
