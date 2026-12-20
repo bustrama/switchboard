@@ -84,7 +84,7 @@ impl Default for Config {
             name_style: "full".into(),
             app_volumes: Default::default(),
             widget_enabled: true,
-            silence_enabled: true,
+            silence_enabled: false,
             hold_key: "RightCtrl".into(),
             silence_exempt: vec!["claude.exe".into()],
             silence_all_sessions: false,
@@ -137,6 +137,8 @@ impl Config {
                     crate::log::line(format!("config.toml is invalid ({e}); using defaults"));
                     Self::default()
                 });
+                // Helper processes are not apps; a level saved for one would hit every web-view app.
+                c.app_volumes.remove("msedgewebview2.exe");
                 // The Claude desktop app's dictation must never be muted by the hold key.
                 if !c.silence_exempt.iter().any(|x| x.eq_ignore_ascii_case("claude.exe")) {
                     c.silence_exempt.push("claude.exe".into());

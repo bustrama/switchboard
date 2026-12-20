@@ -35,6 +35,20 @@ struct Saved {
     ducked: Vec<(String, String, f32)>,
 }
 
+/// Set when muting a capture session turned out to mute the whole microphone (seen with some
+/// drivers). The feature then switches itself off, because it would silence the app you dictate into.
+pub static UNSUPPORTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn default_capture_muted() -> bool {
+    use windows::Win32::Media::Audio::{Endpoints::IAudioEndpointVolume, eConsole};
+    unsafe {
+        let Ok(en) = enumerator() else { return false };
+        let Ok(dev) = en.GetDefaultAudioEndpoint(eCapture, eConsole) else { return false };
+        let Ok(v) = dev.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) else { return false };
+        v.GetMute().map(|m| m.as_bool()).unwrap_or(false)
+    }
+}
+
 fn state_path() -> PathBuf {
     crate::config::dir().join("active-hold.json")
 }
@@ -129,7 +143,8 @@ impl Silencer {
         crate::mixer::HOLDING.store(true, std::sync::atomic::Ordering::Relaxed);
         self.active = true;
         let me = std::process::id();
-        if cfg.silence_enabled {
+        if cfg.silence_enabled && !UNSUPPORTED.load(std::sync::atomic::Ordering::Relaxed) {
+            let was_muted = default_capture_muted();
             for s in sessions(false) {
                 let name = process_name(s.pid);
                 if s.pid == me || s.pid == 0 || listed(&cfg.silence_exempt, &name) {
@@ -146,6 +161,16 @@ impl Silencer {
                 if unsafe { s.vol.SetMute(true, std::ptr::null()) }.is_ok() {
                     crate::log::line(format!("hold: muted capture of {}", name.as_deref().unwrap_or("?")));
                     self.muted.push(Held { vol: s.vol, key: (s.endpoint_id, s.instance_id), original });
+                }
+            }
+            if !self.muted.is_empty() && !was_muted {
+                std::thread::sleep(std::time::Duration::from_millis(120));
+                if default_capture_muted() {
+                    for h in self.muted.drain(..) {
+                        let _ = unsafe { h.vol.SetMute(false, std::ptr::null()) };
+                    }
+                    UNSUPPORTED.store(true, std::sync::atomic::Ordering::Relaxed);
+                    crate::log::line("hold: muting one app's capture muted the whole microphone on this system; feature switched off");
                 }
             }
         }

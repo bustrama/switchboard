@@ -27,6 +27,46 @@ pub struct AppVol {
     pub remembered: bool,
 }
 
+/// Parent process id, via a process snapshot.
+fn parent_of(pid: u32) -> Option<u32> {
+    use windows::Win32::{
+        Foundation::CloseHandle,
+        System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS},
+    };
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
+        let mut e = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut found = None;
+        if Process32FirstW(snap, &mut e).is_ok() {
+            loop {
+                if e.th32ProcessID == pid {
+                    found = Some(e.th32ParentProcessID);
+                    break;
+                }
+                if Process32NextW(snap, &mut e).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snap);
+        found
+    }
+}
+
+/// The app a session belongs to. Web-view apps play sound from a helper `msedgewebview2.exe`;
+/// the name the user knows is the app that launched it.
+pub fn app_name(pid: u32) -> Option<String> {
+    let mut p = pid;
+    for _ in 0..4 {
+        let n = silence::process_name(p)?;
+        if n != "msedgewebview2.exe" {
+            return Some(n);
+        }
+        p = parent_of(p).filter(|&q| q != 0)?;
+    }
+    None
+}
+
 fn pretty(exe: &str) -> String {
     let stem = exe.strip_suffix(".exe").unwrap_or(exe);
     let mut c = stem.chars();
@@ -44,7 +84,7 @@ pub fn list(saved: &BTreeMap<String, u8>) -> Vec<AppVol> {
         if s.pid == 0 || s.pid == me {
             continue;
         }
-        let Some(exe) = silence::process_name(s.pid) else { continue };
+        let Some(exe) = app_name(s.pid) else { continue };
         let vol = unsafe { s.vol.GetMasterVolume() }.unwrap_or(1.0);
         let muted = unsafe { s.vol.GetMute() }.map(|m| m.as_bool()).unwrap_or(false);
         if let Some(e) = out.iter_mut().find(|a| a.exe == exe) {
@@ -67,7 +107,7 @@ pub fn list(saved: &BTreeMap<String, u8>) -> Vec<AppVol> {
 pub fn set_volume(exe: &str, pct: u8) {
     let v = (pct.min(100) as f32) / 100.0;
     for s in silence::sessions(true) {
-        if silence::process_name(s.pid).as_deref() == Some(exe) {
+        if app_name(s.pid).as_deref() == Some(exe) {
             let _ = unsafe { s.vol.SetMasterVolume(v, std::ptr::null()) };
         }
     }
@@ -75,7 +115,7 @@ pub fn set_volume(exe: &str, pct: u8) {
 
 pub fn set_mute(exe: &str, mute: bool) {
     for s in silence::sessions(true) {
-        if silence::process_name(s.pid).as_deref() == Some(exe) {
+        if app_name(s.pid).as_deref() == Some(exe) {
             let _ = unsafe { s.vol.SetMute(mute, std::ptr::null()) };
         }
     }
@@ -107,7 +147,7 @@ pub fn spawn(cfg: Shared) {
                 if seen.contains(&key) {
                     continue;
                 }
-                if let Some(exe) = silence::process_name(s.pid) {
+                if let Some(exe) = app_name(s.pid) {
                     if let Some(p) = saved.get(&exe) {
                         let _ = unsafe { s.vol.SetMasterVolume(f32::from(*p) / 100.0, std::ptr::null()) };
                         crate::log::line(format!("mixer: {exe} set to {p}%"));

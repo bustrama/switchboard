@@ -19,7 +19,7 @@ use windows::{
             Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent},
             Shell::{QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState},
             WindowsAndMessaging::{
-                CreateWindowExW, DefWindowProcW, FindWindowExW, FindWindowW, GetWindowRect, HWND_TOPMOST, IDC_ARROW,
+                CreateWindowExW, DefWindowProcW, EnumChildWindows, FindWindowExW, FindWindowW, GetWindowRect, GetWindowThreadProcessId, HWND_TOPMOST, IsWindowVisible, IDC_ARROW,
                 LoadCursorW, RegisterClassW, RegisterWindowMessageW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
                 SetWindowPos, ShowWindow, SW_HIDE, ULW_ALPHA, UpdateLayeredWindow, WM_LBUTTONUP,
                 WM_MOUSEMOVE, WM_RBUTTONUP, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
@@ -268,6 +268,8 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
 struct Tray {
     rect: RECT,
     dpi: u32,
+    /// Windows other apps (BatteryHub, say) have placed inside the taskbar; the pill keeps clear of them.
+    obstacles: Vec<RECT>,
 }
 
 fn tray() -> Option<Tray> {
@@ -282,8 +284,37 @@ fn tray() -> Option<Tray> {
         if (r.right - r.left) <= 0 || (bar_r.right - bar_r.left) < (bar_r.bottom - bar_r.top) {
             return None;
         }
-        Some(Tray { rect: r, dpi: GetDpiForWindow(bar).max(96) })
+        Some(Tray { rect: r, dpi: GetDpiForWindow(bar).max(96), obstacles: foreign_children(bar) })
     }
+}
+
+struct Collect {
+    explorer_pid: u32,
+    out: Vec<RECT>,
+}
+
+unsafe extern "system" fn collect_child(h: HWND, lp: LPARAM) -> windows::core::BOOL {
+    let c = unsafe { &mut *(lp.0 as *mut Collect) };
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+    if pid != c.explorer_pid && pid != std::process::id() && unsafe { IsWindowVisible(h) }.as_bool() {
+        let mut r = RECT::default();
+        if unsafe { GetWindowRect(h, &mut r) }.is_ok() && r.right > r.left && r.bottom > r.top {
+            c.out.push(r);
+        }
+    }
+    true.into()
+}
+
+/// Visible taskbar children that belong to other apps than the shell.
+fn foreign_children(bar: HWND) -> Vec<RECT> {
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(bar, Some(&mut pid)) };
+    let mut c = Collect { explorer_pid: pid, out: Vec::new() };
+    unsafe {
+        let _ = EnumChildWindows(Some(bar), Some(collect_child), LPARAM(&mut c as *mut Collect as isize));
+    }
+    c.out
 }
 
 fn fullscreen_app_running() -> bool {
@@ -365,7 +396,15 @@ impl Widget {
     }
     fn position(&self, tray: &Tray) -> (i32, i32) {
         let gap = (8.0 * tray.dpi as f32 / 96.0) as i32;
-        let x = tray.rect.left - self.size.0 - gap;
+        let mut x = tray.rect.left - self.size.0 - gap;
+        // Slide left past anything another app has put where the pill would sit.
+        let mut obstacles = tray.obstacles.clone();
+        obstacles.sort_by_key(|o| std::cmp::Reverse(o.right));
+        for o in &obstacles {
+            if x < o.right + gap && x + self.size.0 + gap > o.left {
+                x = o.left - self.size.0 - gap;
+            }
+        }
         let y = tray.rect.top + ((tray.rect.bottom - tray.rect.top) - self.size.1) / 2;
         (x, y)
     }

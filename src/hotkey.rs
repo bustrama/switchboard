@@ -110,6 +110,11 @@ pub fn spawn(cfg: Shared) {
                     let c = cfg.lock().unwrap().clone();
                     if c.silence_enabled || c.duck_enabled {
                         silencer.begin(&c);
+                        if c.silence_enabled && crate::silence::UNSUPPORTED.load(Ordering::Relaxed) {
+                            let mut w = cfg.lock().unwrap();
+                            w.silence_enabled = false;
+                            w.save();
+                        }
                     }
                 }
                 Ok(Event::Up) => silencer.end(),
