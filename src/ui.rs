@@ -605,6 +605,29 @@ impl Popups {
                 });
                 out.cfg_changed = true;
             }
+            "cmp" => {
+                match msg.get("k").and_then(Value::as_str).unwrap_or("") {
+                    "start" => {
+                        let mics: Vec<(String, String)> = msg
+                            .get("mics")
+                            .and_then(Value::as_array)
+                            .map(|a| {
+                                a.iter()
+                                    .filter_map(|m| Some((m.get("id")?.as_str()?.to_string(), m.get("name")?.as_str()?.to_string())))
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        let secs = msg.get("secs").and_then(Value::as_u64).unwrap_or(10).clamp(3, 60) as u32;
+                        crate::compare::start(mics, secs);
+                    }
+                    "play" => crate::compare::play(msg.get("i").and_then(Value::as_u64).unwrap_or(0) as usize),
+                    "stop" => crate::compare::stop_playback(),
+                    _ => {}
+                }
+                if let Some(p) = self.slot(kind).as_mut() {
+                    let _ = p.webview.evaluate_script(&format!("window.setCmp&&window.setCmp({})", crate::compare::status()));
+                }
+            }
             _ => {}
         }
         if matches!(cmd, "cfg" | "dev" | "reorder" | "forget" | "startup" | "use") {

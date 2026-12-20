@@ -213,7 +213,33 @@ function slider(id, v, min, max, label){ return `<div class="sl"><input type="ra
 
 let dragId = null;
 let tab = 'mics';
-const TABS = [['mics', 'Microphones'], ['hold', 'While I hold a key'], ['sound', 'Sound'], ['general', 'General']];
+const TABS = [['mics', 'Microphones'], ['cmp', 'Compare'], ['hold', 'While I hold a key'], ['sound', 'Sound'], ['general', 'General']];
+let CMP = null, cmpSel = null, cmpSecs = 10, cmpTimer = null;
+function tabCmp() {
+  const mics = S.devices.filter(d => d.connected);
+  if (!cmpSel) cmpSel = new Set(mics.slice(0, 2).map(d => d.id));
+  return `<div class="ttl">Compare microphones</div>
+    <div class="sub2">Records the microphones you pick at the same time, so you can listen to each one and judge the difference.</div>
+    <div class="grp"><div class="opt" style="flex-direction:column;align-items:flex-start;gap:8px"><div class="a">Microphones to record</div>
+      ${mics.length ? mics.map(d => `<label class="m"><input type="checkbox" data-cs="${esc(d.id)}" ${cmpSel.has(d.id) ? 'checked' : ''}>${esc(d.label)} <span style="opacity:.6">(${esc(inner(d.name))})</span></label>`).join('') : '<div class="b">No microphone is connected.</div>'}
+    </div></div>
+    <div class="grp"><div class="opt"><div class="l"><div class="a">Recording length</div></div><select id="cmpsecs">${[5,10,15,30].map(n => `<option value="${n}" ${n===cmpSecs?'selected':''}>${n} seconds</option>`).join('')}</select></div></div>
+    <div class="grp"><div class="opt" style="flex-direction:column;align-items:flex-start;gap:6px"><div class="a">You will hear beeps</div>
+      <div class="b">3 short beeps and 1 long beep: start talking at the long one. 2 short beeps: the recording is over.</div>
+      <div style="display:flex;gap:10px;align-items:center;margin-top:6px"><button class="keybtn" id="cmprec">Record</button><span class="b" id="cmpstat"></span></div></div></div>
+    <div id="cmptakes"></div>`;
+}
+function paintCmp() {
+  const rec = document.getElementById('cmprec'), st = document.getElementById('cmpstat'), tk = document.getElementById('cmptakes');
+  if (!rec || !CMP) return;
+  const busy = CMP.phase === 'countdown' || CMP.phase === 'recording';
+  rec.disabled = busy || !cmpSel || cmpSel.size === 0;
+  st.textContent = CMP.phase === 'countdown' ? 'Beeps are starting, get ready...' : CMP.phase === 'recording' ? `Recording... ${Math.min(CMP.secs, Math.floor(CMP.elapsed))} / ${CMP.secs} s` : CMP.phase === 'error' ? 'Failed: ' + CMP.detail : CMP.phase === 'done' ? 'Done. Press play on any take, as many times as you like.' : '';
+  tk.innerHTML = CMP.takes.length ? `<div class="grp">${CMP.takes.map((t, i) => `<div class="opt"><div class="l"><div class="a">${esc(t.name)}</div><div class="b">average ${t.rms.toFixed(1)} dBFS \u00B7 peak ${t.peak.toFixed(1)} dBFS</div></div><button class="keybtn" data-cp="${i}">${CMP.playing === i ? 'Playing...' : 'Play'}</button></div>`).join('')}<div class="opt"><div class="l"><div class="b">Takes are played at their recorded level, so a louder microphone sounds louder.</div></div><button class="keybtn" id="cmpstop">Stop</button></div></div>` : '';
+  tk.querySelectorAll('[data-cp]').forEach(b => b.onclick = () => send({c:'cmp', k:'play', i:+b.dataset.cp}));
+  const sb = document.getElementById('cmpstop'); if (sb) sb.onclick = () => send({c:'cmp', k:'stop'});
+}
+window.setCmp = (s) => { CMP = s; if (tab === 'cmp') paintCmp(); };
 const prettyExe = (e) => { const s = e.replace(/\.exe$/i, ''); return s.charAt(0).toUpperCase() + s.slice(1); };
 
 function tabMics(c) {
@@ -277,7 +303,8 @@ function tabGeneral(c) {
 
 function renderSettings() {
   const c = S.cfg;
-  const body = { mics: tabMics, hold: tabHold, sound: tabSound, general: tabGeneral }[tab](c);
+  const body = { mics: tabMics, cmp: tabCmp, hold: tabHold, sound: tabSound, general: tabGeneral }[tab](c);
+  clearInterval(cmpTimer); cmpTimer = null;
   root.innerHTML = `<div class="wrap"><div class="panel"><div class="tb" id="tb"><div style="display:flex;align-items:center;gap:10px;font-size:13px"><span class="dot"></span>Switchboard</div><div class="x" id="close">Close</div></div>
     <div class="set"><div class="nav">${TABS.map(([k, n]) => `<div class="ni ${k === tab ? 'on' : ''}" data-tab="${k}">${n}</div>`).join('')}</div><div class="pane" id="pane">${body}</div></div></div></div>`;
   const $ = (i) => document.getElementById(i);
@@ -287,6 +314,13 @@ function renderSettings() {
   $('pane').onscroll = () => { renderSettings.scroll = $('pane').scrollTop; };
   $('close').onclick = () => send({c:'close'});
   $('tb').onmousedown = (e) => { if (e.target.id !== 'close') send({c:'drag'}); };
+  if (tab === 'cmp') {
+    root.querySelectorAll('[data-cs]').forEach(i => i.onchange = () => { i.checked ? cmpSel.add(i.dataset.cs) : cmpSel.delete(i.dataset.cs); paintCmp(); });
+    bind('cmpsecs', el => el.onchange = () => { cmpSecs = +el.value; });
+    bind('cmprec', el => el.onclick = () => send({c:'cmp', k:'start', secs:cmpSecs, mics:S.devices.filter(d => cmpSel.has(d.id)).map(d => ({id:d.id, name:d.label}))}));
+    paintCmp(); send({c:'cmp', k:'status'});
+    cmpTimer = setInterval(() => send({c:'cmp', k:'status'}), 400);
+  }
   root.querySelectorAll('.ni').forEach(n => n.onclick = () => { tab = n.dataset.tab; renderSettings.scroll = 0; renderSettings(); });
   const bindTg = (id, k, cur) => bind(id, el => el.onclick = () => send({c:'cfg', k, v: !cur}));
   bindTg('sil','silence_enabled', c.silence_enabled); bindTg('dk','duck_enabled', c.duck_enabled); bindTg('fbk','feedback_enabled', c.feedback_enabled);

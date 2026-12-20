@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 
 mod autostart;
+mod compare;
 mod config;
 mod devices;
 mod eapo;
