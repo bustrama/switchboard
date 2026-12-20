@@ -9,19 +9,31 @@ headset is switched off, so Windows keeps recording from a dead mic.
 
 ## Features
 
-- **Priority list** with drag-to-reorder. The first available microphone wins.
+- **Priority list** with drag-to-reorder, in Settings and in the taskbar popup. The first available microphone wins.
 - **Headset power detection**, in this order: live HID query of the dongle (HyperX Cloud III Wireless),
   [HeadsetControl](https://github.com/Sapd/HeadsetControl) if installed, then the BatteryHub status file.
   Each microphone learns which detector to trust the first time its headset is seen on.
-- **Taskbar pill** next to the notification area showing the active microphone (green = top priority,
-  cyan = fallback, red = muted). Hover for details, click for settings, right-click for a menu.
-- **Mute feedback**: a soft falling/rising tone and a red indicator when the active mic is muted or unmuted.
-  Reads the Windows endpoint mute flag; per-device opt-in "detect hardware mute button" also watches for
-  digital silence (for mics whose button mutes in firmware).
-- **While I hold a key** (default Right Ctrl): mute the microphone for other apps already capturing
-  (e.g. a Discord call) and lower background audio, restoring everything on release. Apps on the exempt
-  lists are left alone.
-- Per-user, no admin rights, ~15 MB RAM idle, well under 1% of one core.
+- **Taskbar widget** next to the notification area showing the active microphone (green = top priority,
+  cyan = fallback, red = muted). Hover for details, click for the popup (microphone priority on the right,
+  per-app volume on the left), right-click for a menu. It slides aside for other taskbar widgets.
+- **Per-app volume** that is remembered: set WhatsApp or anything else once and Switchboard re-applies it
+  whenever that app starts playing sound.
+- **Short names**: show microphones as full name, brand only, model only, or a short name you choose.
+- **Sound follows the headset** (optional): when the headset turns on, playback moves to it; when it turns
+  off, playback returns to the device you choose (or whatever was playing before).
+- **Mute feedback**: a soft falling/rising tone (volume adjustable) and a red indicator when the active mic is
+  muted or unmuted. Reads the Windows endpoint mute flag; per-device opt-in "detect hardware mute button"
+  also watches for digital silence (for mics and headsets whose button mutes in firmware), within about
+  a quarter of a second.
+- **While I hold a key** (default Right Ctrl), all optional:
+  - lower music and other sound, with a switch per app (e.g. lower Spotify, leave Discord alone);
+  - press a spare key (F13 to F24) for other apps, so you can bind it to their own push-to-mute
+    (Discord: Settings, Keybinds, Push to Mute). A "Press it for me" button makes recording the key easy;
+  - *experimental* silencing of other apps' capture sessions. On some systems Windows turns a single
+    session mute into a mute of the whole microphone; Switchboard detects that, switches the option off
+    and says so in the log. It is off by default.
+- Settings are organised in tabs: Microphones, While I hold a key, Sound, General.
+- Per-user, no admin rights, ~15 to 30 MB RAM, well under 1% of one core.
 
 ## Install
 
@@ -43,7 +55,7 @@ The installer script is `installer/switchboard.iss` (Inno Setup 6).
 
 - Switching uses the undocumented-but-stable `IPolicyConfig` COM interface, the same one Windows' own
   sound settings use.
-- Per-app muting uses the Windows audio session API (`ISimpleAudioVolume`); state is persisted so a crash
+- Per-app volume and the experimental per-app muting use the Windows audio session API (`ISimpleAudioVolume`); mute state is persisted so a crash
   cannot leave an app muted: it is restored at next start and on uninstall.
 - If you enable "detect hardware mute button" for a mic, Switchboard opens a quiet capture stream on it to
   look for digital silence. Audio is never stored or sent anywhere; nothing leaves your machine.
