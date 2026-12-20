@@ -327,7 +327,7 @@ impl Popups {
                 json!({
                     "id": r.id, "name": r.name, "connected": r.connected, "available": r.available,
                     "hasPower": r.has_power_detector, "battery": r.battery, "rank": i + 1,
-                    "silence": e.detect_silence_mute, "lock": e.input_volume, "tone": e.tone_eq.is_some(), "vol": devices::capture_volume(&r.id), "alias": e.alias, "label": config::display_name(&r.name, e.alias.as_deref(), &c.name_style),
+                    "silence": e.detect_silence_mute, "lock": e.input_volume, "tone": e.tone_eq.is_some(), "nr": e.noise_reduction, "vol": devices::capture_volume(&r.id), "alias": e.alias, "label": config::display_name(&r.name, e.alias.as_deref(), &c.name_style),
                 })
             })
             .collect();
@@ -557,6 +557,14 @@ impl Popups {
                     set_cfg(&|c| {
                         if let Some(d) = c.devices.iter_mut().find(|d| d.id == id) {
                             d.input_volume = nv;
+                        }
+                    });
+                    out.cfg_changed = true;
+                }
+                if msg.get("k").and_then(Value::as_str) == Some("noise_reduction") {
+                    set_cfg(&|c| {
+                        if let Some(d) = c.devices.iter_mut().find(|d| d.id == id) {
+                            d.noise_reduction = v;
                         }
                     });
                     out.cfg_changed = true;

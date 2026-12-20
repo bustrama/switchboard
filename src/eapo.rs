@@ -1,4 +1,4 @@
-//! Optional tone correction through Equalizer APO: writes `switchboard.txt` into its config folder
+﻿//! Optional tone correction through Equalizer APO: writes `switchboard.txt` into its config folder
 //! with one `Device:` section per microphone that has a correction curve.
 
 use std::path::PathBuf;
@@ -30,10 +30,27 @@ fn short_name(name: &str) -> &str {
 /// Keeps `switchboard.txt` in step with the microphones' correction settings. Cheap to call often.
 pub fn sync(devices: &[DeviceEntry]) {
     let mut text = String::from("# Written by Switchboard. Edit the curves in config.toml, not here.\n");
+    let plugin = std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("Switchboard").join("rnnoise_mono.dll")).filter(|p| p.is_file());
     for e in devices {
-        if let Some(curve) = e.tone_eq.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
-            text.push_str(&format!("Device: {}\nPreamp: 0 dB\n{}\n\n", short_name(&e.name), curve));
+        let curve = e.tone_eq.as_deref().map(str::trim).filter(|c| !c.is_empty());
+        let nr = e.noise_reduction && plugin.is_some();
+        if e.noise_reduction && plugin.is_none() {
+            crate::log::line("noise reduction is on but rnnoise_mono.dll is missing from %APPDATA%\\Switchboard");
         }
+        if curve.is_none() && !nr {
+            continue;
+        }
+        // Noise filter first (it works best on the untouched signal), then tone, then the level trim.
+        text.push_str(&format!("Device: {}\n", short_name(&e.name)));
+        if nr {
+            if let Some(p) = &plugin {
+                text.push_str(&format!("VSTPlugin: Library \"{}\"\n", p.display()));
+            }
+        }
+        if let Some(c) = curve {
+            text.push_str(&format!("{c}\nPreamp: -5 dB\n"));
+        }
+        text.push('\n');
     }
     let mut last = LAST.lock().unwrap();
     if last.as_deref() == Some(text.as_str()) {

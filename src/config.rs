@@ -31,6 +31,9 @@ pub struct DeviceEntry {
     /// Equalizer APO `GraphicEQ:` line applied to this microphone (tone correction).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tone_eq: Option<String>,
+    /// Run this microphone through the RNNoise noise filter (Equalizer APO VST plugin).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub noise_reduction: bool,
 }
 
 fn is_false(b: &bool) -> bool {

@@ -1,4 +1,4 @@
-﻿//! Background worker: polls devices, decides which microphone should be default, switches it.
+//! Background worker: polls devices, decides which microphone should be default, switches it.
 //!
 //! All slow I/O (HID query, helper process, file reads) happens *without* holding the config
 //! lock, so the UI thread never waits on a poll.
@@ -284,7 +284,7 @@ fn tick(cfg: &Config, det: &mut Detectors) -> (Snapshot, Vec<Update>, Option<Str
     if known.is_empty() {
         if let Some(def) = devices::default_capture_id() {
             if let Some(m) = mics.iter().find(|m| m.id == def) {
-                let e = DeviceEntry { id: m.id.clone(), name: m.name.clone(), power_name: None, power_source: None, detect_silence_mute: false, alias: None, input_volume: None, tone_eq: None };
+                let e = DeviceEntry { id: m.id.clone(), name: m.name.clone(), power_name: None, power_source: None, detect_silence_mute: false, alias: None, input_volume: None, tone_eq: None, noise_reduction: false };
                 known.push(e.clone());
                 updates.push(Update::Add(e));
             }
@@ -300,7 +300,7 @@ fn tick(cfg: &Config, det: &mut Detectors) -> (Snapshot, Vec<Update>, Option<Str
                 }
             }
             None => {
-                let e = DeviceEntry { id: m.id.clone(), name: m.name.clone(), power_name: None, power_source: None, detect_silence_mute: false, alias: None, input_volume: None, tone_eq: None };
+                let e = DeviceEntry { id: m.id.clone(), name: m.name.clone(), power_name: None, power_source: None, detect_silence_mute: false, alias: None, input_volume: None, tone_eq: None, noise_reduction: false };
                 known.push(e.clone());
                 updates.push(Update::Add(e));
             }
