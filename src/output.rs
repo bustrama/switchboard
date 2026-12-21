@@ -13,6 +13,8 @@ pub struct Follower {
     applied: Option<bool>,
     /// Candidate new state and how many polls in a row it has been seen.
     pending: Option<(bool, u8)>,
+    /// Why the last attempt did not finish, so a retried failure is logged once.
+    problem: Option<String>,
 }
 
 fn same_device(render: &str, mic: &str) -> bool {
@@ -27,6 +29,25 @@ fn headset_output(outs: &[Mic], mic_name: &str) -> Option<Mic> {
 }
 
 impl Follower {
+    /// A change was seen once and is waiting for its second read.
+    pub fn confirming(&self) -> bool {
+        matches!(self.pending, Some((_, 1)))
+    }
+
+    /// Leave the change pending, so the next poll tries again.
+    fn retry(&mut self, why: String) {
+        if self.problem.as_ref() != Some(&why) {
+            crate::log::line(&why);
+            self.problem = Some(why);
+        }
+    }
+
+    fn done(&mut self, on: bool) {
+        self.applied = Some(on);
+        self.pending = None;
+        self.problem = None;
+    }
+
     /// Call every poll with the current rows. `shared` is used to remember the previous output.
     pub fn step(&mut self, cfg: &Config, rows: &[Row], shared: &Shared) {
         if !cfg.output_follow {
@@ -46,62 +67,65 @@ impl Follower {
         }
         // Two polls in a row, so a single odd read never moves the sound.
         let n = match self.pending {
-            Some((p, n)) if p == on => n + 1,
+            Some((p, n)) if p == on => n.saturating_add(1),
             _ => 1,
         };
         self.pending = Some((on, n));
         if n < 2 {
             return;
         }
-        self.pending = None;
-        self.applied = Some(on);
 
-        let Ok(outs) = devices::list_render() else { return };
-        let current = devices::default_render_id();
+        let outs = match devices::list_render() {
+            Ok(o) => o,
+            Err(e) => return self.retry(format!("output: cannot list playback devices: {e}")),
+        };
+        // Every role has to match: checking only one would leave calls on another device.
+        let roles = devices::default_render_ids();
         let name_for = |id: &str| outs.iter().find(|o| o.id == id).map(|o| o.name.clone()).unwrap_or_else(|| id.to_string());
-        if let Some(row) = on_row {
+        let is_headset = |id: &str| headsets.iter().any(|h| outs.iter().any(|o| o.id == id && same_device(&o.name, &h.name)));
+        let target = if let Some(row) = on_row {
             let Some(target) = headset_output(&outs, &row.name) else {
-                crate::log::line(format!("output: no playback device found for {}", row.name));
-                return;
+                return self.retry(format!("output: no playback device found for {}", row.name));
             };
-            if current.as_deref() == Some(&target.id) {
-                return;
+            if roles.iter().all(|r| r.as_deref() == Some(target.id.as_str())) {
+                return self.done(on);
             }
             // Remember where the sound was, unless that was a headset already.
-            let was_headset = current.as_deref().is_some_and(|c| headsets.iter().any(|h| outs.iter().any(|o| o.id == c && same_device(&o.name, &h.name))));
-            if let (Some(cur), false) = (&current, was_headset) {
+            if let Some(cur) = roles[0].as_ref().filter(|c| !is_headset(c)) {
                 let mut c = shared.lock().unwrap();
-                c.output_last_id = Some(cur.clone());
-                c.save();
+                if c.output_last_id.as_ref() != Some(cur) {
+                    c.output_last_id = Some(cur.clone());
+                    c.save();
+                }
             }
-            match devices::set_default_capture(&target.id) {
-                Ok(()) => crate::log::line(format!("output -> {}", name_for(&target.id))),
-                Err(e) => crate::log::line(format!("output switch failed: {e}")),
-            }
+            target.id
         } else {
             // Headset off: only move the sound if it is still on the headset (do not undo a manual change).
-            let on_headset = current.as_deref().is_some_and(|c| headsets.iter().any(|h| outs.iter().any(|o| o.id == c && same_device(&o.name, &h.name))));
-            if !on_headset {
-                return;
+            if !roles.iter().flatten().any(|r| is_headset(r)) {
+                return self.done(on);
             }
-            let is_headset_out = |o: &Mic| headsets.iter().any(|h| same_device(&o.name, &h.name));
+            let usable = |id: &str| outs.iter().any(|o| o.id == id) && !is_headset(id);
             let pick = cfg
                 .output_fallback_id
                 .iter()
                 .chain(cfg.output_last_id.iter())
-                .find(|id| outs.iter().any(|o| &o.id == *id && !is_headset_out(o)))
+                .find(|id| usable(id))
                 .cloned()
                 .or_else(|| {
-                    let others: Vec<&Mic> = outs.iter().filter(|o| !is_headset_out(o)).collect();
+                    let others: Vec<&Mic> = outs.iter().filter(|o| !is_headset(&o.id)).collect();
                     others.iter().find(|o| o.name.to_lowercase().contains("speaker")).or(others.first()).map(|o| o.id.clone())
                 });
             match pick {
-                Some(id) => match devices::set_default_capture(&id) {
-                    Ok(()) => crate::log::line(format!("output -> {}", name_for(&id))),
-                    Err(e) => crate::log::line(format!("output switch failed: {e}")),
-                },
-                None => crate::log::line("output: no other playback device to move the sound to"),
+                Some(id) => id,
+                None => return self.retry("output: no other playback device to move the sound to".to_string()),
             }
+        };
+        match devices::set_default_capture(&target) {
+            Ok(()) => {
+                crate::log::line(format!("output -> {}", name_for(&target)));
+                self.done(on);
+            }
+            Err(e) => self.retry(format!("output switch failed: {e}")),
         }
     }
 }

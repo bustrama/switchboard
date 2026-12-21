@@ -125,7 +125,9 @@ pub fn spawn(cfg: Shared, notify: impl Fn(Snapshot) + Send + 'static) {
             let view = cfg.lock().unwrap().clone();
 
             // 2. Poll hardware (no lock held).
+            let slow = crate::util::Slow::new("device poll", 200);
             let (mut snap, updates, target) = tick(&view, &mut detectors);
+            drop(slow);
 
             // 3. Merge discoveries back into the live config (short lock; keeps UI reordering).
             if !updates.is_empty() {
@@ -214,7 +216,9 @@ pub fn spawn(cfg: Shared, notify: impl Fn(Snapshot) + Send + 'static) {
                 notify(snap);
             }
 
-            thread::sleep(Duration::from_millis(view.poll_ms.clamp(250, 10_000)));
+            // While a change waits for its confirming read, read again soon.
+            let confirming = follower.confirming() || (pending.is_some() && target.is_some());
+            thread::sleep(Duration::from_millis(if confirming { 100 } else { view.poll_ms.clamp(250, 10_000) }));
         }
     });
 }

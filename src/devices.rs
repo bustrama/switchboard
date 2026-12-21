@@ -49,8 +49,18 @@ pub fn list_render() -> Result<Vec<Mic>> {
 
 /// Endpoint id of the default playback device.
 pub fn default_render_id() -> Option<String> {
+    render_id_for(eConsole)
+}
+
+/// The default playback device of each role (console, multimedia, communications). They can differ,
+/// e.g. calls on the speakers while everything else is on the headset.
+pub fn default_render_ids() -> [Option<String>; 3] {
+    [eConsole, eMultimedia, eCommunications].map(render_id_for)
+}
+
+fn render_id_for(role: ERole) -> Option<String> {
     unsafe {
-        let dev = enumerator().ok()?.GetDefaultAudioEndpoint(eRender, eConsole).ok()?;
+        let dev = enumerator().ok()?.GetDefaultAudioEndpoint(eRender, role).ok()?;
         dev.GetId().ok()?.to_string().ok()
     }
 }

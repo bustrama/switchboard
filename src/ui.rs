@@ -247,6 +247,7 @@ impl Popups {
     }
 
     fn mixer_json(&self) -> Value {
+        let _slow = crate::util::Slow::new("ui: mixer", 50);
         let dev = devices::default_render_id().unwrap_or_default();
         let saved = self.cfg.lock().unwrap().volumes_for(&dev);
         let name = devices::list_render().unwrap_or_default().into_iter().find(|d| d.id == dev).map(|d| d.name).unwrap_or_default();
@@ -316,6 +317,7 @@ impl Popups {
     }
 
     fn state_json(&self, snap: &Snapshot, muted: bool) -> Value {
+        let _slow = crate::util::Slow::new("ui: popup state", 50);
         let c = self.cfg.lock().unwrap().clone();
         // Rows in the user's current order (the engine's snapshot may lag a reorder by one poll).
         let rows: Vec<Value> = c

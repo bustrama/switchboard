@@ -144,6 +144,7 @@ fn main() {
 
         let refresh_pill = |pill: &mut Option<Widget>, snap: &Snapshot, muted: bool, have: bool, enabled: bool| {
             if let Some(w) = pill {
+                let _slow = util::Slow::new("ui: widget redraw", 50);
                 let state = (have && enabled)
                     .then(|| snap.devices.iter().find(|d| Some(&d.id) == snap.default_id.as_ref()))
                     .flatten()
@@ -202,6 +203,7 @@ fn main() {
                     refresh_pill(&mut pill, &snap, muted, have_state, enabled);
                 }
             }            Event::UserEvent(UserEvent::State(s)) => {
+                let _slow = util::Slow::new("ui: state update", 50);
                 snap = s;
                 have_state = true;
                 let icon = make_icon(dot_color(&snap, muted), muted);
