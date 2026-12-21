@@ -1,6 +1,6 @@
 ; Switchboard installer (Inno Setup 6). Per-user, no admin rights.
 #define AppName "Switchboard"
-#define AppVersion "0.1.3"
+#define AppVersion "0.1.4"
 
 [Setup]
 AppId={{B6E1D2A4-5C1F-4E6B-9C55-3A7D0F5A1E21}

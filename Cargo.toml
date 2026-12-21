@@ -1,6 +1,6 @@
 [package]
 name = "switchboard"
-version = "0.1.3"
+version = "0.1.4"
 edition = "2024"
 description = "Tiny Windows tray tool that keeps your default microphone on the best device that is actually switched on."
 license = "MIT"
