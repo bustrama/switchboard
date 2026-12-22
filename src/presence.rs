@@ -139,6 +139,15 @@ pub fn hyperx_cloud3_connected() -> Result<Vec<String>, String> {
         query[0] = 0x66;
         query[1] = 0x82;
         let result = (|| {
+            // Windows queues every report of the dongle on this handle, including answers to other
+            // programs' queries (BatteryHub, HeadsetControl, NGENUITY). Left there, the queue fills
+            // and each poll reads an answer from long ago, so empty it before asking.
+            let mut stale = [0u8; 64];
+            for _ in 0..256 {
+                if dev.read_timeout(&mut stale, 0).map_err(|e| e.to_string())? == 0 {
+                    break;
+                }
+            }
             dev.write(&query).map_err(|e| e.to_string())?;
             let deadline = Instant::now() + Duration::from_millis(400);
             let mut buf = [0u8; 64];
