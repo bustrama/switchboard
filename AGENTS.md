@@ -74,6 +74,7 @@ with the Inno Setup installer attached.
 - 0.1.0 to 0.1.2: priority switching, headset power detection, taskbar widget, per-app volume, hold-key mode, mute feedback, HID mute detection, sound output follows the headset.
 - 0.1.3: input-volume lock, stacked-bands tray icon, Compare tab, optional Equalizer APO tone correction and RNNoise noise reduction, microphone cards reorder only by their drag handle.
 - 0.1.4: sound output moves every default role (calls included) with the headset, failed switches are retried, faster confirmation, stall logging.
+- 0.1.5: fixed late headset on/off detection: queued HID reports from other programs' queries are dropped before asking.
 
 ## Ideas not built
 
